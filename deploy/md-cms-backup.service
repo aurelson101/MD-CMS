@@ -1,0 +1,21 @@
+[Unit]
+Description=Sauvegarde du MD-CMS (base SQLite + contenu + envoi chiffré vers les destinations)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=3600
+User=mdcms
+Group=mdcms
+WorkingDirectory=/home/mdcms/md-cms
+ExecStart=/usr/bin/node --no-warnings scripts/backup.mjs
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/mdcms/md-cms/data
+CapabilityBoundingSet=
+# Réseau nécessaire à l'envoi vers les destinations distantes (rclone)
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

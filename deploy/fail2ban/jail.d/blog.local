@@ -1,0 +1,43 @@
+# Protection du blog : bannit les IP au niveau du pare-feu (ports web uniquement, via la banaction par défaut).
+# Les bannissements s'allongent à chaque récidive (x2, jusqu'à 1 semaine).
+[blog-admin]
+ignoreip = 127.0.0.1/8 ::1   # ajoutez ici vos propres adresses d'administration (jamais bannies)
+enabled = true
+filter = blog-admin
+logpath = /var/log/nginx/blog.example.com.access.log
+backend = auto
+port = http,https
+maxretry = 6
+findtime = 10m
+bantime = 1h
+bantime.increment = true
+bantime.factor = 2
+bantime.maxtime = 1w
+
+[blog-spam]
+ignoreip = 127.0.0.1/8 ::1   # ajoutez ici vos propres adresses d'administration (jamais bannies)
+enabled = true
+filter = blog-spam
+logpath = /var/log/nginx/blog.example.com.access.log
+backend = auto
+port = http,https
+maxretry = 4
+findtime = 1h
+bantime = 2h
+bantime.increment = true
+bantime.factor = 2
+bantime.maxtime = 1w
+
+[blog-scan]
+ignoreip = 127.0.0.1/8 ::1   # ajoutez ici vos propres adresses d'administration (jamais bannies)
+enabled = true
+filter = blog-scan
+logpath = /var/log/nginx/blog.example.com.access.log
+backend = auto
+port = http,https
+maxretry = 3
+findtime = 10m
+bantime = 1d
+bantime.increment = true
+bantime.factor = 2
+bantime.maxtime = 4w

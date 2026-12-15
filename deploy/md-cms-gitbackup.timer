@@ -1,0 +1,9 @@
+[Unit]
+Description=Sauvegarde Git quotidienne du blog (minuit, heure de Paris)
+
+[Timer]
+OnCalendar=*-*-* 00:00:00 Europe/Paris
+Persistent=true
+
+[Install]
+WantedBy=timers.target

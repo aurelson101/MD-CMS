@@ -1,0 +1,6 @@
+[Unit]
+Description=Applique la CSP publique du blog (reCAPTCHA / AdSense) selon les réglages
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/blog-csp-apply

@@ -1,0 +1,9 @@
+[Unit]
+Description=Surveille la configuration Cache & CDN du blog
+
+[Path]
+PathChanged=/home/mdcms/md-cms/data/edge/edge-server.conf
+Unit=md-cms-edge.service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=Statistiques du blog (agrégation du journal nginx, sans IP conservée)
+
+[Service]
+Type=oneshot
+User=mdcms
+Group=mdcms
+SupplementaryGroups=adm
+WorkingDirectory=/home/mdcms/md-cms
+ExecStart=/usr/bin/node --no-warnings scripts/stats.mjs
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/mdcms/md-cms/data
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX

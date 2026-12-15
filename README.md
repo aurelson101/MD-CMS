@@ -1,0 +1,103 @@
+# MD-CMS
+
+**Un CMS de blog en Markdown, pensé sécurité d'abord.** Les lecteurs reçoivent un site 100 % statique servi par nginx ; l'écriture et la gestion passent par une administration Node minimaliste, durcie et auto-hébergée.
+
+- **Statique pour les lecteurs** : HTML pré-généré, pré-compressé, publié de façon atomique. Rien à exploiter côté public hormis quelques API bornées (commentaires, newsletter, réactions).
+- **Trois dépendances seulement** : `nodemailer`, `qrcode-generator`, `sharp`. Le reste (SQLite, chiffrement, TOTP, WebAuthn, ZIP, CBOR, coloration, Mermaid) repose sur Node ou sur du code maison relu.
+- **Vos contenus restent des fichiers** : articles et pages en Markdown dans `posts/` et `pages/`, réglages en JSON dans `config/`. Versionnables, lisibles, portables.
+
+> Projet en français (interface, documentation, commentaires du code). L'interface publique du blog peut être traduite (voir [docs/LANGUES-SECURITE.md](docs/LANGUES-SECURITE.md)).
+
+## Fonctionnalités
+
+**Écriture**
+- Éditeur Markdown avec aperçu, sauvegarde automatique côté serveur, historique des versions et comparaison.
+- Encadrés, code coloré, diagrammes Mermaid rendus en SVG, tableaux, notes de bas de page, listes de tâches, galeries.
+- Publication programmée (heure de Paris), séries d'articles, articles épinglés, liens de relecture secrets avec remarques.
+- Médiathèque : conversion WebP/AVIF, déclinaisons responsives, détection des doublons, import d'images par URL (protégé contre le SSRF).
+- Page **Qualité** : titres, textes alternatifs, liens internes cassés, avec correction en un clic.
+- Traduction anglaise assistée (Mistral, facultatif), relue avant publication.
+
+**Lecteurs**
+- Thème clair/sombre, recherche locale tolérante aux fautes, mode hors ligne (service worker).
+- Commentaires modérés en fils, réactions, « cet article vous a aidé ? », newsletter à double confirmation avec choix des sujets.
+- RSS (global et par tag), JSON Feed, sitemap, `llms.txt`, JSON-LD, IndexNow.
+- Mesure d'audience **sans cookie** ni adresse IP conservée.
+
+**Sécurité**
+- Connexion : scrypt, TOTP obligatoire avec anti-rejeu, codes de secours, **passkeys** (WebAuthn, vérification utilisateur requise).
+- Sessions `__Host-` `SameSite=Strict`, jeton CSRF et contrôle `Sec-Fetch-Site`, CSP à nonce et Trusted Types dans l'administration.
+- Rôles (administrateur, éditeur, modérateur), journal d'audit, alerte e-mail à la connexion depuis une nouvelle adresse.
+- Adresse d'administration personnalisable et liste blanche d'IP appliquées par nginx.
+- **WAF** nginx piloté depuis l'administration (détection puis blocage, bannissement fail2ban).
+- Secrets chiffrés au repos (AES-256-GCM), service systemd durci, scripts root à grammaire fermée.
+
+**Exploitation**
+- Sauvegardes locales, Git chiffrées et hors site ; restauration documentée.
+- Cache et CDN (Cloudflare, Bunny, Fastly, CloudFront) avec purge automatique.
+- Page **Système** : service, disque, certificat, SPF/DKIM/DMARC, état des sauvegardes.
+- Export/import ZIP complet du contenu.
+
+## Aperçu de l'architecture
+
+```mermaid
+flowchart LR
+  L[Lecteur] -->|HTTPS| N[nginx]
+  A[Administrateur] -->|HTTPS /admin| N
+  N -->|fichiers| D[(dist/ statique)]
+  N -->|/admin, /api| S[Serveur Node 127.0.0.1]
+  S --> DB[(SQLite)]
+  S -->|écrit| MD[posts/ pages/ config/]
+  S -->|lance| B[build.mjs]
+  MD --> B -->|bascule atomique| D
+```
+
+Détails : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Démarrage rapide (local)
+
+Prérequis : **Node.js 22.13 ou plus** (pour `node:sqlite`).
+
+```sh
+git clone https://github.com/aurelson101/MD-CMS.git && cd MD-CMS
+npm install
+npm run serve                 # génère dist/ et le sert sur http://localhost:8080
+```
+
+Pour essayer l'administration en local :
+
+```sh
+cp .env.example .env
+sed -i.bak "s/^APP_KEY=.*/APP_KEY=$(openssl rand -hex 32)/; s#^SITE_URL=.*#SITE_URL=http://localhost:3100#" .env
+node scripts/create-admin.mjs vous@example.com "Votre nom" ./admin-initial.txt
+node --no-warnings server/server.mjs    # puis http://localhost:3100/admin
+```
+
+Le mot de passe temporaire est dans `admin-initial.txt` (supprimez ce fichier après la première connexion). La double authentification se configure à la première connexion.
+
+## Documentation
+
+| Guide | Contenu |
+| --- | --- |
+| [Installation](docs/INSTALLATION.md) | Mise en production sur un serveur Linux : nginx, systemd, TLS, fail2ban, scripts root |
+| [Configuration](docs/CONFIGURATION.md) | Variables `.env`, réglages de l'administration, e-mails |
+| [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
+| [Architecture](docs/ARCHITECTURE.md) | Fonctionnement interne, données, flux de publication |
+| [WAF](docs/WAF.md) | Pare-feu applicatif nginx |
+| [Cache et sauvegardes](docs/CACHE-BACKUP.md) | CDN, purge, sauvegardes et restauration |
+| [Langues et sécurité de l'admin](docs/LANGUES-SECURITE.md) | Traductions, adresse d'administration personnalisée, liste blanche d'IP |
+| [Monétisation](docs/AFFILIATE.md) | Moteur d'affiliation (désactivé par défaut) |
+
+## Tests
+
+```sh
+npm test
+```
+
+## Sécurité
+
+Pour signaler une vulnérabilité, voir [SECURITY.md](SECURITY.md). Merci de ne pas ouvrir d'issue publique.
+
+## Licence
+
+[GNU AGPL v3](LICENSE) © Aurélien Husson. Si vous hébergez une version modifiée de MD-CMS accessible à d'autres personnes, vous devez publier vos modifications sous la même licence.

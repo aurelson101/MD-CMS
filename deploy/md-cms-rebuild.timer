@@ -1,0 +1,10 @@
+[Unit]
+Description=Republication quotidienne du blog (articles programmés)
+
+[Timer]
+OnCalendar=*-*-* 00:05:00 Europe/Paris
+RandomizedDelaySec=2min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

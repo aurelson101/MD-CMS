@@ -1,0 +1,17 @@
+[Unit]
+Description=Republication du blog (publie les articles programmés dont la date est arrivée)
+
+[Service]
+Type=oneshot
+User=mdcms
+Group=mdcms
+WorkingDirectory=/home/mdcms/md-cms
+ExecStart=/usr/bin/node --no-warnings build.mjs
+UMask=0022
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/mdcms/md-cms
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX

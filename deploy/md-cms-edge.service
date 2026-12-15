@@ -1,0 +1,10 @@
+[Unit]
+Description=Applique la configuration Cache & CDN du blog (validation, nginx -t, rechargement)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/blog-edge-apply
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+RestrictRealtime=yes

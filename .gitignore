@@ -1,0 +1,21 @@
+dist/
+dist-build/
+dist.old/
+node_modules/
+data/
+.env
+.env.*
+!.env.example
+credentials.txt
+credentials.*
+*.tmp
+releases/
+media/
+maintenance/
+# Fichiers générés par l'administration (propres à chaque installation, parfois secrets)
+config/previews.json
+config/preview-expiry.json
+config/security.json
+config/media.json
+config/emails.json
+.DS_Store

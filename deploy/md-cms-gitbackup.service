@@ -1,0 +1,20 @@
+[Unit]
+Description=Sauvegarde du blog dans un dépôt Git privé
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mdcms
+WorkingDirectory=/home/mdcms/md-cms
+EnvironmentFile=/home/mdcms/md-cms/.env
+Environment=HOME=/home/mdcms
+ExecStart=/usr/bin/node --no-warnings scripts/backup-git.mjs
+TimeoutStartSec=600
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/mdcms/md-cms/data
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

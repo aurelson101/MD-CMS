@@ -1,0 +1,4 @@
+Contact: mailto:contact@example.com
+Expires: 2027-12-31T00:00:00.000Z
+Preferred-Languages: fr, en
+Canonical: https://blog.example.com/.well-known/security.txt

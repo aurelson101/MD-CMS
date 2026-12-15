@@ -1,0 +1,9 @@
+[Unit]
+Description=Copie hors serveur quotidienne des sauvegardes du blog
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Europe/Paris
+Persistent=true
+
+[Install]
+WantedBy=timers.target

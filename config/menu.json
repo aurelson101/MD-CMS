@@ -1,0 +1,24 @@
+[
+  {
+    "label": "Accueil",
+    "url": "/"
+  },
+  {
+    "label": "Archives",
+    "url": "/archives/",
+    "auto": "archives"
+  },
+  {
+    "label": "Tags",
+    "url": "/tags/",
+    "auto": "tags"
+  },
+  {
+    "label": "À propos",
+    "url": "/a-propos/"
+  },
+  {
+    "label": "RSS",
+    "url": "/feed.xml"
+  }
+]

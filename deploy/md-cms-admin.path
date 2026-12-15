@@ -1,0 +1,9 @@
+[Unit]
+Description=Surveille la configuration de sécurité de l'administration du blog
+
+[Path]
+PathChanged=/home/mdcms/md-cms/data/security/admin-server.conf
+Unit=md-cms-admin.service
+
+[Install]
+WantedBy=multi-user.target

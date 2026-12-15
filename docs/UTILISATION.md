@@ -1,0 +1,105 @@
+# Utilisation
+
+## Écrire un article
+
+Depuis l'administration : **Articles → Nouvel article**. Le texte est sauvegardé en continu (navigateur et serveur), chaque enregistrement crée une version consultable et comparable dans l'historique.
+
+Vous pouvez aussi déposer directement un fichier Markdown dans `posts/<adresse>.md`, puis lancer `node build.mjs`. L'adresse (slug) n'accepte que `a-z`, `0-9` et des tirets.
+
+### En-tête
+
+```yaml
+---
+title: Titre de l'article
+date: 2026-12-15
+time: 09:30            # facultatif : publication programmée (heure de Paris)
+description: Résumé affiché dans les listes et les moteurs de recherche
+tags: sécurité, linux
+series: Ma série       # facultatif : regroupe des articles dans /series/
+image: couverture.webp # facultatif : image à la une (médiathèque)
+focus: 50,30           # facultatif : zone de l'image gardée visible (x,y en %)
+pinned: true           # facultatif : épinglé en tête de l'accueil
+newsletter: auto       # facultatif : envoi aux abonnés à la publication
+comments: off          # facultatif : ferme les commentaires
+draft: true            # brouillon, non publié
+---
+```
+
+Les pages (`pages/`) utilisent `title`, `order` (position) et `description`.
+
+### Publication programmée
+
+Une date ou une heure future programme la publication. Le serveur vérifie toutes les 30 secondes et régénère le site à l'échéance ; un minuteur régénère aussi chaque jour à 00h05.
+
+### Syntaxe Markdown
+
+Le HTML saisi est toujours échappé : seule la syntaxe ci-dessous produit de la mise en forme.
+
+| Syntaxe | Résultat |
+| --- | --- |
+| `**gras**`, `*italique*`, `~~barré~~`, `==surligné==` | Mise en forme |
+| `{vert:texte}` | Texte coloré (`rouge`, `vert`, `bleu`, `orange`, `violet`, `cyan`, `gris`) |
+| `:rocket:`, `:warning:`, `:lock:`… | Emojis courts |
+| `[texte](https://…)`, `![alt](/media/image.webp)` | Liens et images (les médias téléversés sont servis sous `/media/`) |
+| `- [ ] tâche`, `- [x] faite` | Liste de tâches |
+| `texte[^1]` + `[^1]: note` | Note de bas de page |
+| `<!--more-->` | Fin de l'extrait affiché sur l'accueil |
+
+Blocs :
+
+````markdown
+:::warning Titre facultatif
+Encadré : note, info, tip, success, warning ou danger.
+:::
+
+:::gallery
+![Légende de la photo 1](/media/photo-1.webp)
+![Légende de la photo 2](/media/photo-2.webp)
+:::
+
+```python
+print("code coloré au moment du build")
+```
+
+```mermaid
+flowchart LR
+  A --> B
+```
+````
+
+Les diagrammes Mermaid sont rendus en SVG pendant la génération : aucun script n'est chargé chez le lecteur.
+
+## Relecture avant publication
+
+Dans l'éditeur, **Lien de relecture** génère une adresse secrète `/relecture/<jeton>/`, non indexée, qui expire au bout de 7 jours par défaut. Les relecteurs peuvent y laisser des remarques ; elles apparaissent dans l'éditeur.
+
+## Médias
+
+La médiathèque convertit les images en WebP (et AVIF), produit les déclinaisons 480/720/960 px, fusionne les doublons et signale les images inutilisées. Renseignez toujours le **texte alternatif** ; la page **Qualité** signale les oublis.
+
+## Commentaires
+
+Les commentaires sont modérés avant publication. Les fils sont limités à 4 niveaux. L'administrateur reçoit un e-mail avec des liens signés pour approuver, marquer comme spam ou supprimer. Les protections :
+
+- champ piège pour les robots et limites de débit ;
+- refus des doublons ;
+- mots bannis ;
+- reCAPTCHA v3 facultatif.
+
+## Newsletter
+
+Inscription à double confirmation, avec choix des sujets (tags) ; un abonné sans choix reçoit tout. Les envois peuvent être manuels, programmés ou automatiques à la publication (`newsletter: auto`, envoyé une seule fois). Les clics et ouvertures sont comptés de façon agrégée, sans identifiant.
+
+## Export et import
+
+**Export / import** produit un ZIP du contenu : articles, pages, médias, albums, menu, widgets et réglages. Il ne contient ni base de données, ni commentaires, ni abonnés, ni secrets. L'import accepte aussi un simple ZIP de fichiers Markdown, importés comme brouillons.
+
+## Commandes utiles
+
+```sh
+node build.mjs                                     # régénère le site
+npm test                                           # tests
+node scripts/create-admin.mjs <email> <nom> <fichier> [--reset]   # crée ou réinitialise un compte
+node scripts/reset-admin-path.mjs                  # rétablit /admin et retire la restriction d'IP (accès perdu)
+sudo /usr/local/sbin/blog-waf-apply off            # coupure d'urgence du WAF
+```

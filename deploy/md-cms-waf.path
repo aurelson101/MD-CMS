@@ -1,0 +1,10 @@
+[Unit]
+Description=Surveille la configuration du WAF du blog
+
+[Path]
+PathChanged=/home/mdcms/md-cms/data/waf/waf-http.conf
+PathChanged=/home/mdcms/md-cms/data/waf/f2b.env
+Unit=md-cms-waf.service
+
+[Install]
+WantedBy=multi-user.target

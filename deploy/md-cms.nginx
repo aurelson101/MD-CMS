@@ -1,0 +1,130 @@
+server {
+    listen 80;
+    listen [::]:80;
+    server_name blog.example.com;
+    server_tokens off;
+    location ^~ /.well-known/acme-challenge/ { root /home/mdcms/md-cms/dist; try_files $uri =404; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name blog.example.com;
+    server_tokens off;
+    access_log /var/log/nginx/blog.example.com.access.log;
+    include /etc/nginx/snippets/blog-waf-server.conf;   # WAF (mode piloté depuis l'administration)
+    include /etc/nginx/snippets/blog-edge-server.conf;  # Cache-Control des pages/images, IP réelle derrière un CDN (administration : Cache et CDN)
+
+    ssl_certificate /etc/letsencrypt/live/blog.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/blog.example.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    root /home/mdcms/md-cms/dist;
+    index index.html;
+    client_max_body_size 1m;
+    client_body_timeout 15s;
+    client_header_timeout 15s;
+
+    # Hérité par les locations sans add_header (admin / API : le CSP est posé par l'application)
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+
+    # Mode maintenance : activé depuis l'admin (Réglages), qui crée/supprime maintenance/on. Admin, API et ACME restent joignables.
+    set $maintenance 0;
+    if (-f /home/mdcms/md-cms/maintenance/on) { set $maintenance 1; }
+    if ($uri ~ ^/(admin|api/|\.well-known/)) { set $maintenance 0; }
+    # Adresse de l'administration (personnalisable) et restriction par IP : généré par l'administration (Sécurité), appliqué par blog-admin-apply
+    include /etc/nginx/snippets/blog-admin-server.conf;
+    if ($maintenance) { return 503; }
+    error_page 503 @maintenance;
+    location @maintenance {
+        root /home/mdcms/md-cms/maintenance;
+        rewrite ^ /maintenance.html break;
+        add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Cache-Control "no-store" always;
+        add_header Retry-After "3600" always;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+    }
+
+    # Limitation de débit sur les points sensibles
+
+    location = /api/comments    { limit_req zone=blog_comment burst=3 nodelay; limit_req_status 429; client_max_body_size 16k; include snippets/blog-proxy.conf; }
+    location = /api/subscribe   { limit_req zone=blog_comment burst=3 nodelay; limit_req_status 429; client_max_body_size 8k; include snippets/blog-proxy.conf; }
+    location = /api/moderate    { limit_req zone=blog_comment burst=5 nodelay; limit_req_status 429; client_max_body_size 2k; include snippets/blog-proxy.conf; }
+    location = /api/confirm     { limit_req zone=blog_comment burst=5 nodelay; limit_req_status 429; include snippets/blog-proxy.conf; }
+    location = /api/stop-notify { limit_req zone=blog_comment burst=5 nodelay; limit_req_status 429; include snippets/blog-proxy.conf; }
+    location = /api/unsubscribe { limit_req zone=blog_comment burst=5 nodelay; limit_req_status 429; client_max_body_size 4k; include snippets/blog-proxy.conf; }
+    location = /api/health { include snippets/blog-proxy.conf; }
+    location = /api/go          { limit_req zone=blog_comment burst=10 nodelay; limit_req_status 429; include snippets/blog-proxy.conf; }
+    location = /api/o           { limit_req zone=blog_light burst=30 nodelay; limit_req_status 429; include snippets/blog-proxy.conf; }
+    location = /api/v           { limit_req zone=blog_light burst=20 nodelay; limit_req_status 429; client_max_body_size 1k; include snippets/blog-proxy.conf; }
+    location = /api/react       { limit_req zone=blog_light burst=20 nodelay; limit_req_status 429; client_max_body_size 1k; include snippets/blog-proxy.conf; }
+    location = /api/q           { limit_req zone=blog_light burst=10 nodelay; limit_req_status 429; client_max_body_size 1k; include snippets/blog-proxy.conf; }
+    location = /api/aff         { limit_req zone=blog_light burst=20 nodelay; limit_req_status 429; client_max_body_size 1k; include snippets/blog-proxy.conf; }
+    location = /api/helpful     { limit_req zone=blog_light burst=10 nodelay; limit_req_status 429; client_max_body_size 2k; include snippets/blog-proxy.conf; }
+    location = /api/review      { limit_req zone=blog_comment burst=3 nodelay; limit_req_status 429; client_max_body_size 10k; include snippets/blog-proxy.conf; }
+    location ^~ /api/ { return 404; }
+
+    location ~ /\.(?!well-known) { deny all; }
+
+    # Fichiers pré-compressés au build (.gz) servis directement
+    gzip_static on;
+
+    # Médias : noms uniques et contenu jamais modifié -> cache longue durée
+    location ^~ /media/ {
+        include snippets/blog-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+
+    # Liens de relecture secrets : jamais indexés
+    location ^~ /relecture/ {
+        include snippets/blog-headers.conf;
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+        try_files $uri $uri/ =404;
+    }
+
+    # Ressources statiques : cache navigateur (le CSS est versionné par ?v=)
+    location ~ ^/assets/avatar\. { # avatar versionné par ?v= : un an, immutable
+        include snippets/blog-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+    location ~* \.css$ { # versionné par ?v= : un an, immutable
+        include snippets/blog-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+    location ~* \.(?:svg|png|jpe?g|webp|avif|gif|ico)$ {
+        include snippets/blog-headers.conf;
+        add_header Cache-Control $blog_cc_img;
+        try_files $uri =404;
+    }
+    location ~ ^/(search|lightbox|code|captcha|ads|top|themetoggle|cpreview|reader|helpful|suggest)\.js$ {
+        include snippets/blog-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable"; # scripts versionnés par ?v=
+        try_files $uri =404;
+    }
+
+    # Versions Markdown des articles (lecture par les assistants IA) : affichées, pas téléchargées
+    location ~ ^/[a-z0-9-]+/index\.md$ {
+        include snippets/blog-headers.conf;
+        default_type "text/markdown; charset=utf-8";
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+    }
+
+    # Page 404 du blog (recherche et articles suggérés)
+    error_page 404 /404.html;
+    location = /404.html { internal; include snippets/blog-headers.conf; add_header Cache-Control "no-cache"; }
+
+    # Site public statique
+    location / {
+        include snippets/blog-headers.conf;
+        add_header Cache-Control $blog_cc_html; # pages, sitemap et flux ; « no-cache » par défaut = toujours revalidés (ETag), jamais périmés
+        try_files $uri $uri/ =404;
+    }
+}

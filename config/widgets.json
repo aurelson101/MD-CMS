@@ -1,0 +1,59 @@
+{
+  "widgets": [
+    {
+      "id": "recent",
+      "type": "recent",
+      "side": "right",
+      "title": "Récents",
+      "count": 5
+    },
+    {
+      "id": "archives",
+      "type": "archives",
+      "side": "off",
+      "title": "Archives",
+      "mode": "month",
+      "limit": 0
+    },
+    {
+      "id": "albums",
+      "type": "albums",
+      "side": "off",
+      "title": "Albums",
+      "limit": 8
+    },
+    {
+      "id": "author",
+      "type": "author",
+      "side": "right",
+      "title": "Auteur"
+    },
+    {
+      "id": "newsletter",
+      "type": "newsletter",
+      "side": "right",
+      "title": "Newsletter"
+    },
+    {
+      "id": "tags",
+      "type": "tags",
+      "side": "right",
+      "title": "Tags",
+      "sort": "alpha",
+      "limit": 0
+    },
+    {
+      "id": "follow",
+      "type": "follow",
+      "side": "right",
+      "title": "Suivre"
+    },
+    {
+      "id": "links",
+      "type": "links",
+      "side": "right",
+      "title": "Liens"
+    }
+  ],
+  "archivesPage": "year"
+}

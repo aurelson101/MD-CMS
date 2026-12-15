@@ -1,0 +1,14 @@
+[Unit]
+Description=Copie chiffrée des sauvegardes du blog vers un autre serveur
+After=md-cms-backup.service
+
+[Service]
+Type=oneshot
+User=mdcms
+WorkingDirectory=/home/mdcms/md-cms
+EnvironmentFile=/home/mdcms/md-cms/.env
+ExecStart=/usr/bin/node --no-warnings scripts/backup-offsite.mjs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/mdcms/md-cms/data
