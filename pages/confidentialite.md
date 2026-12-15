@@ -30,7 +30,7 @@ Les visiteurs ne reçoivent aucun cookie de session : seul l'éditeur en a un, p
 
 ## Publicité Google AdSense
 
-Ce site peut afficher de la publicité Google AdSense (identifiant éditeur `pub-2680149390325356`).
+Ce site peut afficher de la publicité Google AdSense (identifiant éditeur `pub-XXXXXXXXXXXXXXXX`, à remplacer par le vôtre).
 
 - **Rien n'est chargé chez Google tant que vous n'avez pas cliqué sur « Accepter »** dans le bandeau de consentement. Si vous refusez ou ignorez le bandeau, aucun script, cookie ni requête publicitaire n'est émis.
 - Si vous acceptez, Google et ses partenaires peuvent déposer des cookies et utiliser votre adresse IP, des identifiants et des informations sur votre navigation pour afficher des annonces (personnalisées ou non), mesurer leur efficacité et prévenir la fraude. Ces traitements relèvent de leur responsabilité ; voir [comment Google utilise les données des sites partenaires](https://policies.google.com/technologies/partner-sites) et la [politique de confidentialité de Google](https://policies.google.com/privacy). Des transferts hors de l'Union européenne sont possibles, encadrés par Google.
