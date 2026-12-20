@@ -33,7 +33,7 @@
     "migrate-db": "node scripts/migrate-db.mjs"
   },
   "dependencies": {
-    "nodemailer": "10.6.1",
+    "nodemailer": "10.6.7",
     "qrcode-generator": "2.0.4",
     "sharp": "0.35.5"
   },
