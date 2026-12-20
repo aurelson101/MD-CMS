@@ -180,9 +180,17 @@ for (const [dialect, url] of DIALECTS) {
     assert.equal((await req("/api/health")).status, 200);
 
     // API publique : commentaire, lecture, réactions
-    const post = "bienvenue";
-    let r = await req("/api/comments", { method: "POST", body: { slug: post, name: "Léa 🎉", body: "Un commentaire d'essai", email: "lea@example.com" } });
-    assert.equal(r.status, 200, log);
+    // Premier article publié qui accepte les commentaires : le test s'adapte au contenu de chaque installation (aucun article précis requis).
+    const { listItems } = await import("../lib/content.mjs"), { getSite } = await import("../lib/config.mjs");
+    const post = listItems("post").find((p) => !p.draft && !p.scheduled && p.comments)?.slug;
+    assert.ok(post, "aucun article publié avec commentaires dans posts/ : ce test en a besoin d'un");
+    let r;
+    if (getSite().recaptcha?.enabled) {   // reCAPTCHA actif : l'API publique exige un vrai jeton Google, le commentaire est donc créé directement en base
+      await db.run("INSERT INTO comments (slug, name, email, body, created_at) VALUES (?, ?, ?, ?, ?)", post, "Léa 🎉", "lea@example.com", "Un commentaire d'essai", now);
+    } else {
+      r = await req("/api/comments", { method: "POST", body: { slug: post, name: "Léa 🎉", body: "Un commentaire d'essai", email: "lea@example.com" } });
+      assert.equal(r.status, 200, log);
+    }
     const row = await db.get("SELECT * FROM comments WHERE slug = ?", post);
     assert.equal(row.status, "pending"); assert.equal(row.name, "Léa 🎉"); assert.equal(typeof row.id, "number");
     assert.equal((await req("/api/v", { method: "POST", json: { s: post } })).status, 204);
@@ -218,16 +226,18 @@ for (const [dialect, url] of DIALECTS) {
     assert.equal((await db.get("SELECT COUNT(*) n FROM comments")).n, 0);
     assert.ok((await db.get("SELECT COUNT(*) n FROM audit WHERE event = 'comment_spam_purged'")).n >= 1);
 
-    // avis « utile » : enregistrement, affichage, suppression par identifiant composite (plus de rowid, inexistant hors SQLite)
-    r = await req("/api/helpful", { method: "POST", json: { s: post, v: 1, c: "Très utile 👍" } });
-    assert.equal(r.status, 200, log);
-    const fb = await (await req("/admin/feedback", { admin: true })).text();
-    assert.match(fb, /Très utile/);
-    const fid = /name="id" value="([0-9a-f]{64}:[a-z0-9-]+)"/.exec(fb)?.[1];
-    assert.ok(fid, "identifiant d'avis introuvable dans la page");
-    assert.equal((await req("/admin/feedback/delete", { method: "POST", admin: true, body: { _csrf: csrf, id: fid } })).status, 303);
-    assert.equal((await db.get("SELECT COUNT(*) n FROM helpful")).n, 0);
-    assert.equal((await req("/admin/feedback/delete", { method: "POST", admin: true, body: { _csrf: csrf, id: "n'importe:quoi" } })).status, 303);   // identifiant invalide : ignoré, pas d'erreur
+    // avis « utile » (si la fonction est activée dans config/site.json) : enregistrement, affichage, suppression par identifiant composite (plus de rowid)
+    if (getSite().features?.helpful) {
+      r = await req("/api/helpful", { method: "POST", json: { s: post, v: 1, c: "Très utile 👍" } });
+      assert.equal(r.status, 200, log);
+      const fb = await (await req("/admin/feedback", { admin: true })).text();
+      assert.match(fb, /Très utile/);
+      const fid = /name="id" value="([0-9a-f]{64}:[a-z0-9-]+)"/.exec(fb)?.[1];
+      assert.ok(fid, "identifiant d'avis introuvable dans la page");
+      assert.equal((await req("/admin/feedback/delete", { method: "POST", admin: true, body: { _csrf: csrf, id: fid } })).status, 303);
+      assert.equal((await db.get("SELECT COUNT(*) n FROM helpful")).n, 0);
+      assert.equal((await req("/admin/feedback/delete", { method: "POST", admin: true, body: { _csrf: csrf, id: "n'importe:quoi" } })).status, 303);   // identifiant invalide : ignoré, pas d'erreur
+    }
 
     // brouillon automatique (clé réservée en MySQL) et journal
     r = await req("/admin/draft", { method: "POST", admin: true, json: { key: "post:essai", title: "Titre", body: "Texte 🎉" } });
