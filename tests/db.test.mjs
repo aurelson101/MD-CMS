@@ -356,6 +356,8 @@ test("systemd : md-cms-rebuild autorise le réseau (base PostgreSQL / MySQL dist
   assert.match(unit("md-cms-rebuild.service"), /^RestrictAddressFamilies=.*AF_INET\b/m);
   for (const n of readdirSync(join(ROOT, "deploy")).filter((f) => /^md-cms.*\.service$/.test(f))) {
     const u = unit(n); if (!/^User=mdcms$/m.test(u)) continue;                  // les assistants root ne sont pas concernés
-    for (const d of ["NoNewPrivileges=yes", "ProtectSystem=strict", "PrivateDevices=yes", "RestrictSUIDSGID=yes", "ProtectKernelLogs=yes"]) assert.match(u, new RegExp("^" + d + "$", "m"), `${n} : ${d}`);
+    for (const d of ["NoNewPrivileges=yes", "ProtectSystem=strict", "PrivateDevices=yes", "RemoveIPC=yes", "ProtectKernelLogs=yes"]) assert.match(u, new RegExp("^" + d + "$", "m"), `${n} : ${d}`);
+    // RestrictSUIDSGID=yes fait échouer tar (« Function not implemented ») sur certains noyaux : volontairement absent (sauvegardes).
+    assert.doesNotMatch(u, /^RestrictSUIDSGID/m, `${n} : RestrictSUIDSGID casse les sauvegardes tar`);
   }
 });

@@ -14,7 +14,6 @@ ProtectKernelLogs=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
-RestrictSUIDSGID=yes
 RemoveIPC=yes
 PrivateTmp=yes
 ProtectSystem=strict
