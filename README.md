@@ -26,15 +26,17 @@
 - Mesure d'audience **sans cookie** ni adresse IP conservée.
 
 **Sécurité**
-- Connexion : scrypt, TOTP obligatoire avec anti-rejeu, codes de secours, **passkeys** (WebAuthn, vérification utilisateur requise).
+- Connexion : scrypt, TOTP obligatoire avec anti-rejeu **atomique** (aucune course possible, même avec une base distante), codes de secours, **passkeys** (WebAuthn, vérification utilisateur requise).
 - Sessions `__Host-` `SameSite=Strict`, jeton CSRF et contrôle `Sec-Fetch-Site`, CSP à nonce et Trusted Types dans l'administration.
 - Rôles (administrateur, éditeur, modérateur), journal d'audit, alerte e-mail à la connexion depuis une nouvelle adresse.
 - Adresse d'administration personnalisable et liste blanche d'IP appliquées par nginx.
 - **WAF** nginx piloté depuis l'administration (détection puis blocage, bannissement fail2ban).
-- Secrets chiffrés au repos (AES-256-GCM), service systemd durci, scripts root à grammaire fermée.
+- Secrets chiffrés au repos (AES-256-GCM), services systemd durcis (sans privilège, sans périphériques, réseau restreint), scripts root à grammaire fermée.
+- Contenu non fiable maîtrisé : Markdown sans HTML ni URL dangereuse (40 vecteurs XSS testés), import d'images protégé du SSRF (IPv4 et IPv6), images réencodées sans EXIF/GPS.
 
 **Exploitation**
-- Sauvegardes locales, Git chiffrées et hors site ; restauration documentée.
+- Sauvegardes locales, Git chiffrées et hors site (base SQLite, PostgreSQL ou MySQL) ; restauration documentée et vérifiée automatiquement.
+- Régénérations du site regroupées : dix images envoyées d'affilée ne déclenchent pas dix générations.
 - Cache et CDN (Cloudflare, Bunny, Fastly, CloudFront) avec purge automatique.
 - Page **Système** : service, disque, certificat, SPF/DKIM/DMARC, état des sauvegardes.
 - Export/import ZIP complet du contenu.
@@ -62,7 +64,7 @@ Prérequis : **Node.js 22.13 ou plus** (pour `node:sqlite`). Aucune base à inst
 ```sh
 git clone https://github.com/aurelson101/MD-CMS.git && cd MD-CMS
 npm ci --omit=dev
-node scripts/install.mjs      # assistant : .env, compte administrateur, premier site, puis la suite pour votre hébergement
+node scripts/install.mjs      # assistant : .env, compte administrateur, premier site, fichiers nginx/systemd à votre domaine
 ```
 
 L'assistant prépare un **serveur dédié / VPS** (fichiers nginx et systemd à votre domaine, prêts à installer) ou un essai local. Guide : [docs/INSTALLATION.md](docs/INSTALLATION.md).
@@ -76,13 +78,14 @@ npm run serve                 # génère dist/ et le sert sur http://localhost:8
 
 Pour essayer l'administration sur votre machine : `node scripts/install.mjs --mode local`, puis `node --no-warnings server/server.mjs` (blog et administration sur http://localhost:3100).
 
-Le mot de passe temporaire est dans `admin-initial.txt` (supprimez ce fichier après la première connexion). La double authentification se configure à la première connexion.
+L'assistant affiche une seule fois le mot de passe temporaire de l'administrateur ; il est à changer à la première connexion, où la double authentification est configurée.
 
 ## Documentation
 
 | Guide | Contenu |
 | --- | --- |
 | [Installation](docs/INSTALLATION.md) | Assistant d'installation et serveur Linux : nginx, systemd, TLS, fail2ban, scripts root |
+| [Base de données](docs/BASE-DE-DONNEES.md) | SQLite, PostgreSQL ou MySQL : choix, migration, sauvegardes, tests |
 | [Configuration](docs/CONFIGURATION.md) | Variables `.env`, réglages de l'administration, e-mails |
 | [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
 | [Architecture](docs/ARCHITECTURE.md) | Fonctionnement interne, données, flux de publication |
@@ -94,8 +97,11 @@ Le mot de passe temporaire est dans `admin-initial.txt` (supprimez ce fichier ap
 ## Tests
 
 ```sh
-npm test
+npm test                       # 70 tests, SQLite uniquement, aucun prérequis
+TEST_PG_URL=postgres://… TEST_MYSQL_URL=mysql://… npm test   # + PostgreSQL et MySQL (bases de test, vidées)
 ```
+
+L'intégration continue exécute les trois moteurs sur de vraies bases à chaque push. Détail : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#10-tests).
 
 ## Sécurité
 

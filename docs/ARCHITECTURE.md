@@ -124,6 +124,12 @@ flowchart TD
 - **Secrets** : chiffrés au repos (AES-GCM) avec une clé d'application hors base ; jamais dans le dépôt ni dans les journaux.
 - **Commentaires** : champ piège, limites par IP, mots interdits, modération, reCAPTCHA v3 après consentement.
 - **E-mails** : liens de désinscription signés, double confirmation, boutons dont l'URL n'est jamais modifiable.
+- **Concurrence** : la base est asynchrone (voir [BASE-DE-DONNEES.md](BASE-DE-DONNEES.md)). Tout ce qui ne doit réussir qu'une fois (code TOTP, code de secours, lien de réinitialisation, compteur de passkey, envoi de newsletter) est une écriture conditionnelle dont on vérifie `changes === 1`, jamais « lire puis écrire ».
+- **Markdown** : tout HTML saisi est échappé, les URL sont filtrées (`javascript:`, `data:`… deviennent `#`), l'imbrication est plafonnée à 24 niveaux. Les commentaires publics ne passent que par un formatage minimal (échappement, `code`, liens `nofollow ugc`).
+- **SSRF** : l'import d'images et le contrôle des liens n'acceptent que HTTPS port 443 et vérifient l'adresse **au moment de la connexion** (donc après redirection ou changement de DNS), y compris les adresses privées emballées en IPv6 (`::ffff:7f00:1`, NAT64, 6to4, Teredo).
+- **Images** : type vérifié par les octets (pas par l'extension), 40 mégapixels maximum ; médiathèque, logo et avatar sont réencodés, ce qui supprime EXIF et GPS.
+- **Passkeys** : défi à usage unique (5 min, plafonné en mémoire), vérification utilisateur obligatoire, origine, RP ID et type d'opération contrôlés, compteur de signatures mis à jour de façon conditionnelle.
+- **Processus** : chaque unité systemd tourne sans privilège (`NoNewPrivileges`, `ProtectSystem=strict`, `PrivateDevices`, `RestrictSUIDSGID`, familles d'adresses restreintes).
 
 ### Rôles
 
@@ -203,7 +209,17 @@ Détails et exploitation : `docs/LANGUES-SECURITE.md`. Langues : `lib/i18n.mjs` 
 
 ## 10. Tests
 
-`npm test` (Node intégré, sans dépendance) : scoring et liens d'affiliation, encarts, garde-fous du WAF, validateur root.
+`npm test` (Node intégré, sans dépendance, 70 tests) :
+
+| Fichier | Couvre |
+| --- | --- |
+| `tests/db.test.mjs` | Couche base de données identique sur SQLite, PostgreSQL et MySQL (types, upsert, contraintes, cascade), serveur réel de bout en bout, **rejeu d'un code TOTP ou d'un lien de réinitialisation en parallèle**, sauvegarde, migration, unités systemd |
+| `tests/content-auth.test.mjs` | Markdown : 40 vecteurs XSS et entrées pathologiques ; WebAuthn : inscriptions et connexions signées réelles, 14 cas d'attaque |
+| `tests/security.test.mjs` | Validateurs root, SSRF IPv4/IPv6, coalescence des générations, nettoyage des images |
+| `tests/install.test.mjs` | Assistant d'installation, `.env`, fichiers de déploiement générés, service statique (traversée, liens symboliques) |
+| `tests/waf.test.mjs`, `tests/edge-backup.test.mjs`, `tests/affiliate.test.mjs` | WAF, cache et CDN, sauvegardes, affiliation |
+
+Par défaut seul SQLite est testé. Avec `TEST_PG_URL` et `TEST_MYSQL_URL` (bases de test, **vidées**), les trois moteurs le sont ; l'intégration continue (`.github/workflows/ci.yml`) le fait à chaque push sur PostgreSQL 17 et MySQL 8.4 réels, avec `npm audit`.
 
 ## 7. Organisation du code
 
@@ -215,6 +231,10 @@ affiliate/           moteur d'affiliation Amazon (analyse, encarts, Creators API
 waf/                 WAF nginx piloté depuis l'administration
 tests/               tests automatiques (npm test)
   server.mjs         routes et gestionnaires
+  db.mjs             accès base unique, asynchrone : SQLite, PostgreSQL, MySQL (traduction du SQL, schéma)
+  dbdump.mjs         sauvegarde et vérification de la base (VACUUM INTO, pg_dump, mysqldump)
+  coalesce.mjs       regroupe les demandes de génération du site
+  static.mjs         service du site par Node (essai local uniquement)
   views.mjs          pages HTML de l'admin
   auth.mjs           mots de passe, TOTP, chiffrement
   webauthn.mjs       passkeys (CBOR, vérification des signatures)
@@ -222,6 +242,7 @@ tests/               tests automatiques (npm test)
   mailtpl.mjs        modèles d'e-mails
 admin/               JavaScript et CSS de l'administration
 static/              JavaScript, CSS et icônes du site public
-scripts/             sauvegardes, création d'administrateur, statistiques
-deploy/              unités systemd, configuration nginx, fail2ban
+scripts/             installation (install.mjs), migration de base, sauvegardes, création d'administrateur, statistiques
+deploy/              unités systemd, configuration nginx, fail2ban (copies adaptées à votre domaine : deploy/generated/)
+.github/             intégration continue et Dependabot
 ```
