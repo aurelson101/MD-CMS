@@ -109,3 +109,10 @@ test("coupure d'urgence « off » : retour à /admin et restriction d'IP retiré
 });
 
 test("ménage", () => { app.close(); rmSync(dir, { recursive: true, force: true }); });
+
+test("SSRF : adresses privées refusées sous toutes leurs formes IPv4/IPv6, adresses publiques acceptées", async () => {
+  const { isPrivate } = await import("../server/fetchimg.mjs");
+  for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.0.1", "169.254.169.254", "::1", "::", "::ffff:7f00:1", "::ffff:127.0.0.1", "::ffff:a9fe:a9fe", "0:0:0:0:0:ffff:7f00:1",
+    "64:ff9b::7f00:1", "2002:7f00:1::1", "2002:c0a8:1::", "fe80::1", "fc00::1", "fd12::1", "ff02::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "::7f00:1", "fec0::1", "pas-une-ip"]) assert.equal(isPrivate(ip), true, ip);
+  for (const ip of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "2a00:1450:4007:80f::200e", "::ffff:808:808", "64:ff9b::808:808", "2002:808:808::"]) assert.equal(isPrivate(ip), false, ip);
+});

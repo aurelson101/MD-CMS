@@ -15,6 +15,13 @@ UMask=0022
 
 # Durcissement
 NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RemoveIPC=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only

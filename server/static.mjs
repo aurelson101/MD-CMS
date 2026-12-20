@@ -1,5 +1,5 @@
-// Service du site public statique (dist/) par le serveur Node lui-même, pour les hébergements sans nginx (mutualisé, petit VPS).
-// Activé par SERVE_STATIC=1. Avec nginx, laissez-le désactivé : nginx est plus rapide et applique CSP, WAF et cache.
+// Service du site public statique (dist/) par le serveur Node lui-même, pour l'essai local (mode « local » de scripts/install.mjs).
+// Activé par SERVE_STATIC=1. En production, laissez-le désactivé : nginx est plus rapide et applique CSP, WAF et cache.
 import { createReadStream, realpathSync, statSync, existsSync } from "node:fs";
 import { join, extname, sep } from "node:path";
 

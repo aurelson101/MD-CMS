@@ -1,6 +1,6 @@
 // Assistant d'installation : configuration, base de données, premier administrateur, génération du site.
 //   node scripts/install.mjs                       questions guidées
-//   node scripts/install.mjs --mode shared --url https://blog.exemple.fr --email moi@exemple.fr --name "Mon nom" --yes
+//   node scripts/install.mjs --mode server --url https://blog.exemple.fr --email moi@exemple.fr --name "Mon nom" --yes
 // Modes : shared (hébergement mutualisé, Node sert tout) · server (VPS : nginx + systemd) · local (essai sur votre machine).
 // Options : --db <postgres://… | mysql://…>   --port 3100   --no-build   --yes (aucune question)   --help
 // Relançable sans risque : un .env existant est complété, jamais écrasé ; un compte existant est conservé.
@@ -13,7 +13,7 @@ import { createInterface } from "node:readline/promises";
 import { userInfo } from "node:os";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const MODES = { shared: "Hébergement mutualisé (cPanel, Plesk, o2switch… « application Node.js »)", server: "Serveur dédié / VPS (nginx + systemd, toutes les fonctions)", local: "Essai sur mon ordinateur" };
+const MODES = { server: "Serveur dédié / VPS (nginx + systemd, toutes les fonctions)", local: "Essai sur mon ordinateur" };
 
 // ---------- Utilitaires (exportés pour les tests) ----------
 export function parseArgs(argv) {
@@ -73,9 +73,9 @@ async function main() {
 
   let mode = a.mode;
   if (!MODES[mode]) {
-    if (yes) { console.error("✘ --mode shared|server|local est requis en mode non interactif."); process.exit(2); }
+    if (yes) { console.error("✘ --mode server|local est requis en mode non interactif."); process.exit(2); }
     const keys = Object.keys(MODES); keys.forEach((k, i) => console.log(`  ${i + 1}. ${MODES[k]}`));
-    mode = keys[Number(await ask("Votre type d'hébergement (1-3)", "1", (x) => /^[123]$/.test(x))) - 1];
+    mode = keys[Number(await ask("Votre type d'hébergement (1-2)", "1", (x) => /^[12]$/.test(x))) - 1];
   }
   const local = mode === "local", def = local ? "http://localhost:3100" : "";
   const url = (await ask("Adresse du blog (ex. https://blog.exemple.fr)", a.url || def, validUrl, "Adresse invalide (http(s)://domaine, sans chemin).")).replace(/\/$/, "");
@@ -101,7 +101,7 @@ async function main() {
   let env = fresh ? readFileSync(join(ROOT, ".env.example"), "utf8") : readFileSync(envFile, "utf8");
   env = mergeEnv(env, {
     APP_KEY: randomBytes(32).toString("hex"), SITE_URL: url, PORT: String(port), ADMIN_NOTIFY: email, DATABASE_URL: db || undefined,
-    ...(mode === "shared" ? { SERVE_STATIC: "1", TRUST_PROXY: "1" } : {}), ...(mode === "local" ? { SERVE_STATIC: "1" } : {}),
+    ...(mode === "local" ? { SERVE_STATIC: "1" } : {}),
   });
   if (!fresh) { for (const k of ["SITE_URL", "PORT"]) { const m = new RegExp(`^${k}=(.*)$`, "m").exec(env); if (m && m[1] !== (k === "PORT" ? String(port) : url)) console.log(`  ℹ ${k} déjà défini dans .env (${m[1]}) : conservé.`); } }
   writeFileSync(envFile, env, { mode: 0o600 }); try { chmodSync(envFile, 0o600); } catch { /* Windows */ }
@@ -130,15 +130,6 @@ async function main() {
   const host = new URL(url).hostname;
   console.log("\n✔ Installation terminée.\n");
   if (mode === "local") console.log(`Démarrez : node --no-warnings server/server.mjs\nPuis ouvrez ${url}/admin (le blog est servi sur ${url}/).`);
-  if (mode === "shared") console.log(`Dernière étape, dans le panneau de votre hébergeur :
-  1. « Configurer une application Node.js » (cPanel : Setup Node.js App ; Plesk : Node.js) → Créer
-     • Version de Node.js : 22 ou plus      • Mode : Production
-     • Racine de l'application : ${ROOT}
-     • URL de l'application : ${host} (la racine du domaine)
-     • Fichier de démarrage : app.cjs
-  2. Démarrer (ou redémarrer) l'application, puis ouvrez ${url}/admin.
-  Le blog entier (pages publiques, administration, commentaires) est servi par cette seule application : aucune configuration Apache ou nginx.
-  Limites du mutualisé : voir docs/INSTALLATION.md (tâches planifiées, WAF et cache nginx indisponibles).`);
   if (mode === "server") {
     const user = userInfo().username, gen = generateDeploy({ root: ROOT, domain: host, user }), rel = relative(ROOT, gen);
     console.log(`Fichiers de déploiement prêts pour ${host} (compte « ${user} », dossier ${ROOT}) : ${rel}/

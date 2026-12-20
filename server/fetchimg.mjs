@@ -5,16 +5,38 @@ import https from "node:https";
 import dns from "node:dns";
 import net from "node:net";
 
-const isPrivate = (ip) => {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
-  }
-  const x = ip.toLowerCase();
-  if (x === "::1" || x === "::") return true;
-  if (x.startsWith("::ffff:")) return isPrivate(x.slice(7));
-  return /^(fc|fd|fe[89ab]|ff)/.test(x);
+const v4Private = (a, b) => a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+  (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
+
+// IPv6 → 16 octets (gère « :: » et la notation pointée finale), ou null.
+const v6bytes = (ip) => {
+  let x = ip.toLowerCase().split("%")[0], tail = [];
+  const dot = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(x);
+  if (dot) { tail = dot.slice(1).map(Number); x = x.slice(0, dot.index) + "0:0"; }
+  const [h, t = null] = x.split("::"), head = h ? h.split(":") : [], rest = t === null ? [] : t ? t.split(":") : [];
+  if (t === null && head.length !== 8) return null;
+  const mid = t === null ? [] : Array(8 - head.length - rest.length).fill("0");
+  const g = [...head, ...mid, ...rest];
+  if (g.length !== 8 || g.some((q) => !/^[0-9a-f]{1,4}$/.test(q))) return null;
+  const out = g.flatMap((q) => [parseInt(q, 16) >> 8, parseInt(q, 16) & 255]);
+  if (tail.length) out.splice(12, 4, ...tail);
+  return out;
+};
+
+// Vrai pour toute adresse non publique, y compris IPv4 emballée dans IPv6 (::ffff:7f00:1, NAT64, 6to4, Teredo).
+export const isPrivate = (ip) => {
+  if (net.isIPv4(ip)) { const [a, b] = ip.split(".").map(Number); return v4Private(a, b); }
+  const o = v6bytes(ip);
+  if (!o) return true;                                                       // illisible : refusée
+  const zeros = (n) => o.slice(0, n).every((v) => v === 0);
+  if (zeros(10) && o[10] === 255 && o[11] === 255) return v4Private(o[12], o[13]);   // ::ffff:a.b.c.d (IPv4-mapped)
+  if (zeros(12)) return true;                                                // :: , ::1 et ::a.b.c.d (IPv4-compatible)
+  if (o[0] === 0 && o[1] === 0x64 && o[2] === 0xff && o[3] === 0x9b && o.slice(4, 12).every((v) => v === 0)) return v4Private(o[12], o[13]);   // 64:ff9b::/96 (NAT64)
+  if (o[0] === 0x20 && o[1] === 0x02) return v4Private(o[2], o[3]);          // 2002::/16 (6to4) : IPv4 intégrée
+  if (o[0] === 0x20 && o[1] === 0x01 && o[2] === 0 && o[3] === 0) return true;   // 2001::/32 (Teredo)
+  if (o[0] === 0x20 && o[1] === 0x01 && o[2] === 0x0d && o[3] === 0xb8) return true;   // 2001:db8::/32 (documentation)
+  if ((o[0] & 0xfe) === 0xfc || (o[0] === 0xfe && (o[1] & 0xc0) !== 0x00 && (o[1] & 0xc0) !== 0x40) || o[0] === 0xff) return true;   // fc00::/7, fe80::/10 et fec0::/10, ff00::/8
+  return false;
 };
 
 const safeLookup = (host, opts, cb) =>

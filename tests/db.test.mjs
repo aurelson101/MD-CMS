@@ -314,3 +314,14 @@ for (const [dialect, url] of DIALECTS.filter(([d]) => d !== "sqlite")) {
     } finally { await dst.close(); }
   });
 }
+
+// ---------- Unités systemd : la génération du site doit pouvoir joindre une base distante ----------
+test("systemd : md-cms-rebuild autorise le réseau (base PostgreSQL / MySQL distante) et les unités applicatives sont durcies", async () => {
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const unit = (n) => readFileSync(join(ROOT, "deploy", n), "utf8");
+  assert.match(unit("md-cms-rebuild.service"), /^RestrictAddressFamilies=.*AF_INET\b/m);
+  for (const n of readdirSync(join(ROOT, "deploy")).filter((f) => /^md-cms.*\.service$/.test(f))) {
+    const u = unit(n); if (!/^User=mdcms$/m.test(u)) continue;                  // les assistants root ne sont pas concernés
+    for (const d of ["NoNewPrivileges=yes", "ProtectSystem=strict", "PrivateDevices=yes", "RestrictSUIDSGID=yes", "ProtectKernelLogs=yes"]) assert.match(u, new RegExp("^" + d + "$", "m"), `${n} : ${d}`);
+  }
+});

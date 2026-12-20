@@ -1,5 +1,5 @@
 [Unit]
-Description=Sauvegarde du MD-CMS (base SQLite + contenu + envoi chiffré vers les destinations)
+Description=Sauvegarde du MD-CMS (base de données + contenu + envoi chiffré vers les destinations)
 After=network-online.target
 Wants=network-online.target
 
@@ -12,6 +12,13 @@ WorkingDirectory=/home/mdcms/md-cms
 ExecStart=/usr/bin/node --no-warnings scripts/backup.mjs
 UMask=0077
 NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RemoveIPC=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only

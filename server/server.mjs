@@ -65,13 +65,7 @@ const json = (res, status, obj) => { res.writeHead(status, { "content-type": "ap
 const text = (res, status, t) => send(res, status, t, { "content-type": "text/plain; charset=utf-8" });
 const cookie = (token, maxAge) => `__Host-sid=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
 
-// TRUST_PROXY=1 (hébergement mutualisé : le serveur n'est joignable que par le proxy de l'hébergeur) : l'adresse du visiteur est le DERNIER élément
-// de X-Forwarded-For, ajouté par ce proxy (le premier peut être falsifié par le visiteur). Sans cette option, seul nginx local est cru (X-Real-IP).
-const TRUST_PROXY = process.env.TRUST_PROXY === "1";
-const clientIp = (req) => {
-  if (TRUST_PROXY) { const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((x) => x.trim()).filter(Boolean); return (xff.at(-1) || req.headers["x-real-ip"] || req.socket.remoteAddress || "").slice(0, 64); }
-  return (["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) && req.headers["x-real-ip"]) || req.socket.remoteAddress || "";
-};
+const clientIp = (req) => (["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) && req.headers["x-real-ip"]) || req.socket.remoteAddress || "";
 const serveStatic = process.env.SERVE_STATIC === "1" ? createStatic({ dist: join(ROOT, "dist") }) : null;
 const hits = new Map();
 const limited = (key, max, windowMs) => {
@@ -2275,8 +2269,7 @@ const server = http.createServer((req, res) => als.run(newStore(), () => {
   });
 }));
 server.requestTimeout = 30_000; server.headersTimeout = 10_000; server.maxHeadersCount = 50;
-const HOST = process.env.HOST || "127.0.0.1";
-server.listen(PORT, HOST, () => console.log(`admin en écoute sur ${HOST}:${PORT}${serveStatic ? " (site statique servi par Node)" : ""}`));
+server.listen(PORT, "127.0.0.1", () => console.log(`admin en écoute sur 127.0.0.1:${PORT}${serveStatic ? " (site statique servi par Node : essai local)" : ""}`));
 
 // Cycle automatique de monétisation (analyse IA facultative, synchronisation Creators API, nettoyage des données expirées)
 setTimeout(() => affCycle().then((r) => r && rebuild()).catch((e) => console.error("[aff]", e.message)), 90_000).unref();

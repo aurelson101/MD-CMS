@@ -15,8 +15,8 @@ const ROOT = join(fileURLToPath(import.meta.url), "..", "..");
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "inst-test-")));
 
 test("options de l'assistant et validations", () => {
-  const a = parseArgs(["--mode", "shared", "--url=https://b.fr", "--yes", "--name", "Jean Dupont", "--no-build"]);
-  assert.equal(a.mode, "shared"); assert.equal(a.url, "https://b.fr"); assert.equal(a.name, "Jean Dupont"); assert.ok(a.flags.has("yes") && a.flags.has("no-build"));
+  const a = parseArgs(["--mode", "server", "--url=https://b.fr", "--yes", "--name", "Jean Dupont", "--no-build"]);
+  assert.equal(a.mode, "server"); assert.equal(a.url, "https://b.fr"); assert.equal(a.name, "Jean Dupont"); assert.ok(a.flags.has("yes") && a.flags.has("no-build"));
   assert.ok(validUrl("https://blog.exemple.fr") && validUrl("http://localhost:3100/") && !validUrl("blog.fr") && !validUrl("https://b.fr/chemin") && !validUrl("javascript:alert(1)"));
   assert.ok(validEmail("a@b.fr") && !validEmail("a@b") && !validEmail("a b@c.fr"));
 });

@@ -65,7 +65,7 @@ npm ci --omit=dev
 node scripts/install.mjs      # assistant : .env, compte administrateur, premier site, puis la suite pour votre hébergement
 ```
 
-L'assistant gère l'**hébergement mutualisé** (une seule application Node sert tout, sans configuration Apache/nginx), le **serveur dédié** (fichiers nginx et systemd prêts à installer) et l'essai local. Guide : [docs/INSTALLATION.md](docs/INSTALLATION.md).
+L'assistant prépare un **serveur dédié / VPS** (fichiers nginx et systemd à votre domaine, prêts à installer) ou un essai local. Guide : [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 Pour seulement **voir le site généré** sans administration :
 
@@ -82,7 +82,7 @@ Le mot de passe temporaire est dans `admin-initial.txt` (supprimez ce fichier ap
 
 | Guide | Contenu |
 | --- | --- |
-| [Installation](docs/INSTALLATION.md) | Assistant d'installation, hébergement mutualisé, ou serveur Linux : nginx, systemd, TLS, fail2ban, scripts root |
+| [Installation](docs/INSTALLATION.md) | Assistant d'installation et serveur Linux : nginx, systemd, TLS, fail2ban, scripts root |
 | [Configuration](docs/CONFIGURATION.md) | Variables `.env`, réglages de l'administration, e-mails |
 | [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
 | [Architecture](docs/ARCHITECTURE.md) | Fonctionnement interne, données, flux de publication |
