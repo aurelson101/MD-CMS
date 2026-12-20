@@ -12,7 +12,7 @@
 // Restauration : voir le fichier LISEZMOI.md généré à la racine du dépôt.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { dumpDatabase } from "../server/dbdump.mjs";
 import { randomBytes, scryptSync, createCipheriv, createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
@@ -62,8 +62,8 @@ for (let attempt = 1; ; attempt++) try {
   mkdirSync(join(work, "chiffre"), { recursive: true });
   const tmp = join(tmpdir(), `blog-backup-${process.pid}.db`);
   rmSync(tmp, { force: true });
-  const db = new DatabaseSync(join(DATA, "blog.db"));
-  try { db.prepare("VACUUM INTO ?").run(tmp); } finally { db.close(); }
+  const dumped = dumpDatabase(tmp);   // SQLite : copie cohérente ; PostgreSQL / MySQL : export SQL
+  const dbName = dumped.kind === "sqlite" ? "blog.db" : "blog.sql";
   // Le chiffrement utilise un sel aléatoire : on ne réécrit le fichier que si le contenu a changé (sinon un commit inutile chaque nuit).
   let prev = {}; try { prev = JSON.parse(readFileSync(statusFile, "utf8")).hashes || {}; } catch { /* premier passage */ }
   const hashes = {};
@@ -72,7 +72,7 @@ for (let attempt = 1; ; attempt++) try {
     hashes[name] = h;
     if (!(prev[name] === h && existsSync(out))) writeFileSync(out, encrypt(buf));
   };
-  put("blog.db", tmp); rmSync(tmp, { force: true });
+  put(dbName, tmp); rmSync(tmp, { force: true });
   if (existsSync(join(DATA, "secrets.json"))) put("secrets.json", join(DATA, "secrets.json"));
   if (existsSync(join(DATA, "waf", "lists.json"))) put("waf-lists.json", join(DATA, "waf", "lists.json"));   // listes d'adresses du WAF (adresses personnelles : chiffrées)
   for (const f of ["edge-secrets.json", "backup-secrets.json"]) if (existsSync(join(DATA, f))) put(f, join(DATA, f));   // jeton CDN, mot de passe Redis, accès aux destinations de sauvegarde (déjà chiffrés par APP_KEY, re-chiffrés ici)
@@ -83,13 +83,13 @@ for (let attempt = 1; ; attempt++) try {
 Dépôt privé alimenté chaque nuit par \`scripts/backup-git.mjs\`.
 
 - \`posts/\`, \`pages/\`, \`config/\`, \`media/\`, \`history/\` : contenu du blog, en clair.
-- \`chiffre/blog.db.enc\` : base de données (commentaires, abonnés, comptes), chiffrée.
+- \`chiffre/blog.db.enc\` (SQLite) ou \`chiffre/blog.sql.enc\` (PostgreSQL / MySQL) : base de données (commentaires, abonnés, comptes), chiffrée.
 - \`chiffre/secrets.json.enc\` : secrets applicatifs, chiffrés.
 
 ## Restauration
 
 1. Cloner ce dépôt, puis copier \`posts\`, \`pages\`, \`config\` et \`media\` à la racine du projet du blog.
-2. Déchiffrer la base : \`BACKUP_PASSPHRASE=… node scripts/decrypt-backup.mjs chiffre/blog.db.enc data/blog.db\`
+2. Déchiffrer la base : \`BACKUP_PASSPHRASE=… node scripts/decrypt-backup.mjs chiffre/blog.db.enc data/blog.db\` (export SQL : \`chiffre/blog.sql.enc\` → \`blog.sql\`, à rejouer avec psql ou mysql)
    (de même pour \`secrets.json.enc\` vers \`data/secrets.json\`).
 3. Recréer le fichier \`.env\` (non sauvegardé : conservez-le dans un gestionnaire de mots de passe), puis lancer \`node build.mjs\`.
 `);

@@ -1,12 +1,12 @@
 // Tests du WAF : génération nginx, validateur root (grammaire fermée), plages IP.  node --test tests/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, chmodSync } from "node:fs";
+import { realpathSync, mkdtempSync, writeFileSync, readFileSync, mkdirSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
-const dir = mkdtempSync(join(tmpdir(), "waf-test-"));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "waf-test-")));
 process.env.DATA_DIR = dir;
 process.env.WAF_CONFIG_FILE = join(dir, "waf-config.json");     // hermétique : ne touche jamais à config/waf.json
 const { parseCidr, inCidr, isPrivate, net64, DEFAULTS, saveLists, getLists, patchWaf } = await import("../waf/config.mjs");

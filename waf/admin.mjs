@@ -95,42 +95,42 @@ ${form(ctx, "exc-add", `<div class="grid2">${V.field("Règle", `<select name="ru
         if (mode === "block" && f.confirm !== "1") return { err: "Cochez la confirmation pour activer le mode Blocage." };
         if (f.addme === "1") addAllow(me, "Mon adresse (ajoutée à l'activation)");
         patchWaf((c) => { c.mode = mode; c.status = f.status === "444" ? 444 : 403; });
-        audit(s.user.id, "waf_mode", req, mode); writeConfig(); return { ok: "saved" };
+        await audit(s.user.id, "waf_mode", req, mode); writeConfig(); return { ok: "saved" };
       }
       case "list-add": {
         try { if (f.kind === "allow") addAllow(f.ip, f.note); else addBlack(f.ip, { note: f.note, hours: clamp(f.hours, 0, 8760, 0), selfIp: me }); }
         catch (e) { return { err: e.message }; }
-        audit(s.user.id, "waf_list_add", req, `${f.kind} ${String(f.ip).slice(0, 50)}`); writeConfig(); return { ok: "added" };
+        await audit(s.user.id, "waf_list_add", req, `${f.kind} ${String(f.ip).slice(0, 50)}`); writeConfig(); return { ok: "added" };
       }
-      case "list-del": removeFrom(f.kind, String(f.ip || "")); audit(s.user.id, "waf_list_del", req, `${f.kind} ${String(f.ip).slice(0, 50)}`); writeConfig(); return { ok: "removed" };
+      case "list-del": removeFrom(f.kind, String(f.ip || "")); await audit(s.user.id, "waf_list_del", req, `${f.kind} ${String(f.ip).slice(0, 50)}`); writeConfig(); return { ok: "removed" };
       case "rules-save": {
         const ua = [...new Set(String(f.ua || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean))], paths = [...new Set(String(f.paths || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean))];
         if (ua.some((x) => !cleanUa(x))) return { err: "User-Agent invalide : 2 à 60 caractères parmi lettres, chiffres, . _ - / et espace." };
         if (paths.some((x) => !cleanPath(x))) return { err: "Chemin invalide : 2 à 80 caractères parmi lettres, chiffres, . _ - / %." };
         patchWaf((c) => { for (const k of Object.keys(RULE_LABELS)) c.rules[k] = f["r_" + k] === "1"; c.customUa = ua.slice(0, 40); c.customPaths = paths.slice(0, 40); Object.assign(c.auto, { enabled: f.auto === "1", threshold: clamp(f.th, 2, 500, 8), windowMin: clamp(f.win, 1, 120, 10), banHours: clamp(f.ban, 1, 720, 24) }); Object.assign(c.f2b, { enabled: f.f2b === "1", maxretry: clamp(f.f2br, 2, 999, 15), findtimeMin: clamp(f.f2bw, 1, 1440, 10), banHours: clamp(f.f2bh, 1, 720, 24) }); Object.assign(c.alerts, { enabled: f.al === "1", onBan: f.alban === "1", spike: clamp(f.alsp, 5, 5000, 60), windowMin: clamp(f.alwin, 1, 120, 10) }); });
-        audit(s.user.id, "waf_rules", req); writeConfig(); return { ok: "saved" };
+        await audit(s.user.id, "waf_rules", req); writeConfig(); return { ok: "saved" };
       }
       case "exc-add": {
         const rule = [...RULE_KEYS, "custom-path", "*"].includes(f.rule) ? f.rule : null, path = cleanPath(String(f.path || "").trim());
         if (!rule || !path || !path.startsWith("/")) return { err: "Exception invalide : règle connue et chemin commençant par / (lettres, chiffres, . _ - / %)." };
         if (getWaf().exceptions.length >= 60) return { err: "Trop d'exceptions (60 maximum)." };
         patchWaf((c) => { if (!c.exceptions.some((e) => e.rule === rule && e.path === path)) c.exceptions.push({ rule, path, note: String(f.note || "").replace(/[\r\n<>]/g, " ").slice(0, 80) }); });
-        audit(s.user.id, "waf_exception", req, `${rule} ${path}`); writeConfig(); return { ok: "added" };
+        await audit(s.user.id, "waf_exception", req, `${rule} ${path}`); writeConfig(); return { ok: "added" };
       }
-      case "exc-del": { const i = Number(f.i); patchWaf((c) => { if (Number.isInteger(i) && i >= 0 && i < c.exceptions.length) c.exceptions.splice(i, 1); }); audit(s.user.id, "waf_exception_del", req); writeConfig(); return { ok: "removed" }; }
+      case "exc-del": { const i = Number(f.i); patchWaf((c) => { if (Number.isInteger(i) && i >= 0 && i < c.exceptions.length) c.exceptions.splice(i, 1); }); await audit(s.user.id, "waf_exception_del", req); writeConfig(); return { ok: "removed" }; }
       case "ban": {
         const target = parseCidr(f.ip)?.fam === 6 && !String(f.ip).includes("/") ? net64(f.ip) : f.ip;     // IPv6 : on bloque le /64
         try { if (f.op === "allow") addAllow(f.ip, "Depuis les événements"); else addBlack(target, { note: "Depuis les événements", hours: 168, selfIp: me }); }
         catch (e) { return { err: e.message }; }
-        audit(s.user.id, "waf_ban", req, `${f.op} ${String(f.ip).slice(0, 50)}`); writeConfig(); return { ok: "added" };
+        await audit(s.user.id, "waf_ban", req, `${f.op} ${String(f.ip).slice(0, 50)}`); writeConfig(); return { ok: "added" };
       }
     }
     return { err: "Action inconnue." };
   }
 
   return async function handle(req, res, path) {
-    const s = gate(req, res); if (!s) return;
-    const sub = path.replace(/^\/admin\/waf\/?/, "").replace(/\/$/, ""), ctx = ctxOf(s), q = new URL(req.url, "http://x").searchParams, me = clientIp(req);
+    const s = await gate(req, res); if (!s) return;
+    const sub = path.replace(/^\/admin\/waf\/?/, "").replace(/\/$/, ""), ctx = await ctxOf(s), q = new URL(req.url, "http://x").searchParams, me = clientIp(req);
     const x = { ok: OK[q.get("ok")] ? q.get("ok") : "" };
     if (req.method === "POST") {
       const f = Object.fromEntries(new URLSearchParams((await readBody(req, 20_000)).toString("utf8")).entries());

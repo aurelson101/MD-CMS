@@ -70,7 +70,7 @@ ${rows.length && c.enabled.length ? `<table class="tbl wide"><thead><tr><th>Arti
       case "default-save": {
         const d = f.default === "en" ? "en" : "fr";
         patchLangConfig((x) => { x.default = d; x.enabled = x.enabled.filter((l) => l !== d); x.auto.langs = x.auto.langs.filter((l) => l !== d); });
-        audit(s.user.id, "lang_default", req, d); await rebuild?.(); return done(`Langue du site : ${d === "en" ? "English" : "Français"}. Le site a été reconstruit.`);
+        await audit(s.user.id, "lang_default", req, d); await rebuild?.(); return done(`Langue du site : ${d === "en" ? "English" : "Français"}. Le site a été reconstruit.`);
       }
       case "langs-save": {
         const codes = allLanguages(c).map((l) => l.code).filter((l) => l !== c.default);
@@ -78,7 +78,7 @@ ${rows.length && c.enabled.length ? `<table class="tbl wide"><thead><tr><th>Arti
         const used = new Set([...listItems("post", { drafts: true }), ...listItems("page", { drafts: true })].map((i) => i.slug));
         const clash = enabled.find((l) => used.has(l)); if (clash) return { err: `L'adresse /${clash}/ est déjà utilisée par un article ou une page : renommez-le avant d'activer cette langue.` };
         patchLangConfig((x) => { x.enabled = enabled; x.auto.langs = auto; });
-        audit(s.user.id, "lang_enabled", req, enabled.join(",")); await rebuild?.(); return done(`${enabled.length} langue(s) de traduction activée(s). Le site a été reconstruit.`);
+        await audit(s.user.id, "lang_enabled", req, enabled.join(",")); await rebuild?.(); return done(`${enabled.length} langue(s) de traduction activée(s). Le site a été reconstruit.`);
       }
       case "lang-add": {
         const code = String(f.code || "").trim().toLowerCase();
@@ -89,12 +89,12 @@ ${rows.length && c.enabled.length ? `<table class="tbl wide"><thead><tr><th>Arti
         if (!name || !native) return { err: "Indiquez le nom de la langue (en français et dans sa langue)." };
         const locale = /^[a-z]{2,3}_[A-Z]{2}$/.test(f.locale || "") ? f.locale : "";
         patchLangConfig((x) => { x.custom.push({ code, name, native, locale, dir: f.rtl === "1" ? "rtl" : "ltr" }); });
-        audit(s.user.id, "lang_add", req, code); return done(`Langue ajoutée : ${native} (${code}). Cochez-la dans l'étape 2 pour l'activer.`);
+        await audit(s.user.id, "lang_add", req, code); return done(`Langue ajoutée : ${native} (${code}). Cochez-la dans l'étape 2 pour l'activer.`);
       }
       case "lang-del": {
         const code = String(f.code || ""); if (!c.custom.some((l) => l.code === code)) return { err: "Langue inconnue." };
         patchLangConfig((x) => { x.custom = x.custom.filter((l) => l.code !== code); x.enabled = x.enabled.filter((l) => l !== code); x.auto.langs = x.auto.langs.filter((l) => l !== code); });
-        audit(s.user.id, "lang_del", req, code); await rebuild?.(); return done("Langue retirée.");
+        await audit(s.user.id, "lang_del", req, code); await rebuild?.(); return done("Langue retirée.");
       }
       case "auto-save": {
         const provider = PROVIDERS[f.provider] ? f.provider : "mistral", url = String(f.ollamaUrl || "").trim();
@@ -102,13 +102,13 @@ ${rows.length && c.enabled.length ? `<table class="tbl wide"><thead><tr><th>Arti
         saveTranslateConfig({ provider, model: String(f.model || "").replace(/[^\w.:/-]/g, "").slice(0, 80), ollamaUrl: url || "http://127.0.0.1:11434" });
         if (f.key) setTranslateKey(provider, String(f.key).trim().slice(0, 300));
         patchLangConfig((x) => { x.auto.enabled = f.autoOn === "1"; x.auto.publish = f.autoPub === "1"; x.auto.maxPerDay = clamp(f.max, 1, 200, 20); });
-        audit(s.user.id, "lang_auto", req, provider); return done("Réglages de traduction enregistrés.");
+        await audit(s.user.id, "lang_auto", req, provider); return done("Réglages de traduction enregistrés.");
       }
       case "auto-test": { const r = await testTranslate(); return r.ok ? done(r.msg) : { err: "Test du fournisseur : " + r.msg }; }
       case "run-now": {
         if (!translateConfigured()) return { err: "Configurez d'abord un fournisseur de traduction (étape 4)." };
         runAuto({ rebuild, max: 8, force: true }).catch((e) => console.error("[translate]", e.message));
-        audit(s.user.id, "lang_run", req); return done("Traduction lancée en arrière-plan (jusqu'à 8 articles par passage, dans la limite du maximum quotidien). Actualisez la page dans une minute.");
+        await audit(s.user.id, "lang_run", req); return done("Traduction lancée en arrière-plan (jusqu'à 8 articles par passage, dans la limite du maximum quotidien). Actualisez la page dans une minute.");
       }
       case "ui-translate": {
         const code = String(f.code || ""); if (!c.enabled.includes(code)) return { err: "Langue non activée." };
@@ -116,20 +116,20 @@ ${rows.length && c.enabled.length ? `<table class="tbl wide"><thead><tr><th>Arti
         const cur = uiDict(code), missing = Object.keys(UI_EN).filter((k) => !cur[k]);
         if (!missing.length) return done("L'interface est déjà entièrement traduite.");
         const got = await translateDict(missing, code); saveUiDict(code, { ...cur, ...got }); await rebuild?.();
-        audit(s.user.id, "lang_ui", req, code); return done(`${Object.keys(got).length} phrase(s) traduite(s) sur ${missing.length}. Relisez-les ci-dessous.`);
+        await audit(s.user.id, "lang_ui", req, code); return done(`${Object.keys(got).length} phrase(s) traduite(s) sur ${missing.length}. Relisez-les ci-dessous.`);
       }
       case "ui-save": {
         const code = String(f.code || ""); if (!c.enabled.includes(code)) return { err: "Langue non activée." };
         const d = {}; for (const line of String(f.lines || "").split(/\r?\n/)) { const i = line.indexOf(" => "); if (i < 0) continue; const k = line.slice(0, i).trim(), v = line.slice(i + 4).trim(); if (UI_EN[k] !== undefined && v && v.length < 300 && !/[<>]/.test(v)) d[k] = v; }
-        saveUiDict(code, d); await rebuild?.(); audit(s.user.id, "lang_ui_save", req, code); return done("Interface enregistrée.");
+        saveUiDict(code, d); await rebuild?.(); await audit(s.user.id, "lang_ui_save", req, code); return done("Interface enregistrée.");
       }
     }
     return { err: "Action inconnue." };
   }
 
   return async function handle(req, res, path) {
-    const s = gate(req, res); if (!s) return;
-    const sub = path.replace(/^\/admin\/langues\/?/, "").replace(/\/$/, ""), ctx = ctxOf(s), q = new URL(req.url, "http://x").searchParams;
+    const s = await gate(req, res); if (!s) return;
+    const sub = path.replace(/^\/admin\/langues\/?/, "").replace(/\/$/, ""), ctx = await ctxOf(s), q = new URL(req.url, "http://x").searchParams;
     if (req.method === "POST") {
       const f = Object.fromEntries(new URLSearchParams((await readBody(req, 200_000)).toString("utf8")).entries());
       if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/langues");

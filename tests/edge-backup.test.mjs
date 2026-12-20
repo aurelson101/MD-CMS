@@ -1,13 +1,13 @@
 // Tests Cache & CDN et Sauvegardes : rétention, caches disque/mémoire/Redis, rendu nginx, validateur root, purge CDN, destinations rclone.  node --test tests/*.test.mjs
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { realpathSync, mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 
-const dir = mkdtempSync(join(tmpdir(), "edge-test-"));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "edge-test-")));
 Object.assign(process.env, { DATA_DIR: dir, APP_KEY: "ab".repeat(32), EDGE_CONFIG_FILE: join(dir, "edge.json"), EDGE_SECRETS_FILE: join(dir, "edge-secrets.json"), EDGE_CACHE_DIR: join(dir, "cache"), BACKUP_CONFIG_FILE: join(dir, "backup.json"), BACKUP_SECRETS_FILE: join(dir, "backup-secrets.json"), BACKUP_DIR: join(dir, "backups") });
 const { prune, dateOf } = await import("../backup/retention.mjs");
 const bc = await import("../backup/config.mjs");
@@ -166,7 +166,7 @@ test("hébergement mutualisé : .htaccess protégé par IfModule, valeurs cohér
   assert.match(h.htaccess({ nginx: { html: "short", htmlSeconds: 120 } }), /"public, max-age=120"/);
   assert.match(h.htaccess({ nginx: { html: "cdn" }, cdn: { provider: "cloudflare", sMaxAge: 600 } }), /s-maxage=600/);
   assert.ok(!/s-maxage/.test(h.htaccess({ nginx: { html: "cdn" }, cdn: { provider: "none" } })));
-  const root = mkdtempSync(join(tmpdir(), "host-")); mkdirSync(join(root, "data", "edge"), { recursive: true });
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "host-"))); mkdirSync(join(root, "data", "edge"), { recursive: true });
   assert.equal(h.hostingOf({}, root), "shared"); writeFileSync(join(root, "data", "edge", "apply-status.json"), "{}"); assert.equal(h.hostingOf({}, root), "server"); assert.equal(h.hostingOf({ hosting: "shared" }, root), "shared");
 });
 

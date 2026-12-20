@@ -19,6 +19,7 @@ Partez de [`.env.example`](../.env.example), avec les droits `600`. En productio
 | `SITE_URL` | URL publique, sans barre finale. Elle sert aux liens des e-mails, au contrôle d'origine et de RP ID pour les passkeys. |
 | `PORT` | Port local du serveur d'administration (3100 par défaut). |
 | `DATA_DIR` | Dossier des données (par défaut `./data`). |
+| `DATABASE_URL` | *Facultatif.* Vide : base SQLite `DATA_DIR/blog.db`. Sinon `postgres://…` ou `mysql://…` (pilote `pg` ou `mysql2` à installer) : voir [BASE-DE-DONNEES.md](BASE-DE-DONNEES.md). `DB_POOL_MAX` règle le nombre de connexions (10 par défaut). |
 
 ### E-mails
 

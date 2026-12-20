@@ -7,7 +7,7 @@ import {
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { DatabaseSync } from "node:sqlite";
+import { openDb, dbConfig } from "./server/db.mjs";
 import { ROOT, DATA, getSite, getMenu, getMediaMeta, getAlbums, getPreviews, getWidgets } from "./lib/config.mjs";
 import { esc, slugify, safeUrl, markdown } from "./lib/markdown.mjs";
 import { listItems, readTranslation, scanTranslations, todayParis } from "./lib/content.mjs";
@@ -131,22 +131,31 @@ const comments = new Map();
 const views30 = new Map(); // lectures des 30 derniers jours par article (compteur sans cookie)
 let avatar = null;
 let author = SITE.author || SITE.title;
-if (existsSync(join(DATA, "blog.db"))) {
-  const db = new DatabaseSync(join(DATA, "blog.db"), { readOnly: true });
-  try {
-    let rows;
-    try { rows = db.prepare("SELECT id, slug, name, body, created_at, parent_id, is_author FROM comments WHERE status = 'approved' ORDER BY created_at").all(); }
-    catch { rows = db.prepare("SELECT id, slug, name, body, created_at, NULL AS parent_id, 0 AS is_author FROM comments WHERE status = 'approved' ORDER BY created_at").all(); }
-    for (const c of rows) {
-      if (!comments.has(c.slug)) comments.set(c.slug, []);
-      comments.get(c.slug).push(c);
-    }
-    try { for (const r of db.prepare("SELECT slug, SUM(n) n FROM page_views WHERE day >= ? GROUP BY slug").all(new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10))) views30.set(r.slug, r.n); } catch { /* compteur pas encore créé */ }
-    let au; try { au = db.prepare("SELECT name FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get(); } catch { au = db.prepare("SELECT name FROM users ORDER BY id LIMIT 1").get(); }
-    if (au?.name && !SITE.author) author = au.name;
-    let u; try { u = db.prepare("SELECT avatar FROM users WHERE avatar IS NOT NULL AND role = 'admin' ORDER BY id LIMIT 1").get(); } catch { u = db.prepare("SELECT avatar FROM users WHERE avatar IS NOT NULL ORDER BY id LIMIT 1").get(); }
-    if (u && existsSync(join(DATA, "avatars", u.avatar))) avatar = u.avatar;
-  } catch { /* base pas encore initialisée */ } finally { db.close(); }
+{
+  let db = null;
+  try { db = await openDb({ readOnly: true }); }
+  catch (e) {
+    // Base distante (PostgreSQL / MySQL) injoignable : on ARRÊTE la génération. Publier quand même effacerait tous les commentaires du site en ligne ;
+    // l'échec laisse la version précédente en place (le serveur le signale dans l'administration).
+    if (dbConfig().dialect !== "sqlite") { console.error(`[build] ${e.message}\n[build] génération annulée : le site en ligne n'est pas modifié.`); process.exit(1); }
+    console.warn(`[build] base de données illisible (${e.message}) : le site est généré sans commentaires ni compteurs.`);
+  }
+  if (db) {
+    try {
+      let rows;
+      try { rows = await db.all("SELECT id, slug, name, body, created_at, parent_id, is_author FROM comments WHERE status = 'approved' ORDER BY created_at"); }
+      catch { rows = await db.all("SELECT id, slug, name, body, created_at, NULL AS parent_id, 0 AS is_author FROM comments WHERE status = 'approved' ORDER BY created_at"); }
+      for (const c of rows) {
+        if (!comments.has(c.slug)) comments.set(c.slug, []);
+        comments.get(c.slug).push(c);
+      }
+      try { for (const r of await db.all("SELECT slug, SUM(n) n FROM page_views WHERE day >= ? GROUP BY slug", new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10))) views30.set(r.slug, r.n); } catch { /* compteur pas encore créé */ }
+      let au; try { au = await db.get("SELECT name FROM users WHERE role = 'admin' ORDER BY id LIMIT 1"); } catch { au = await db.get("SELECT name FROM users ORDER BY id LIMIT 1"); }
+      if (au?.name && !SITE.author) author = au.name;
+      let u; try { u = await db.get("SELECT avatar FROM users WHERE avatar IS NOT NULL AND role = 'admin' ORDER BY id LIMIT 1"); } catch { u = await db.get("SELECT avatar FROM users WHERE avatar IS NOT NULL ORDER BY id LIMIT 1"); }
+      if (u && existsSync(join(DATA, "avatars", u.avatar))) avatar = u.avatar;
+    } catch { /* base pas encore initialisée */ } finally { await db.close(); }
+  }
 }
 let avatarBuf = null;
 if (avatar) {

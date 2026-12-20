@@ -12,7 +12,7 @@ flowchart LR
   A[Administrateur] -->|HTTPS /admin| N
   N -->|fichiers| D[(dist/<br/>site statique)]
   N -->|/admin, /api| S[Serveur Node<br/>127.0.0.1:3100]
-  S --> DB[(SQLite<br/>data/blog.db)]
+  S --> DB[(SQLite data/blog.db<br/>ou PostgreSQL / MySQL)]
   S -->|écrit| MD[posts/ pages/ config/ media/]
   S -->|lance| B[build.mjs<br/>générateur]
   MD --> B
@@ -26,10 +26,10 @@ flowchart LR
 | **nginx** | Termine le TLS, sert `dist/`, relaie `/admin` et `/api` vers Node, limite le débit, ajoute les en-têtes de sécurité et la CSP. |
 | **Générateur** (`build.mjs`) | Lit le Markdown, la configuration et les commentaires approuvés, produit tout le site dans un dossier horodaté, puis bascule le lien `dist` de façon atomique. |
 | **Serveur Node** (`server/`) | Administration (connexion, MFA, passkeys, rôles, édition), API publiques, tâches planifiées. Écoute uniquement en local. |
-| **SQLite** (`data/blog.db`) | Comptes, sessions, commentaires, abonnés, journal d'audit, clés d'accès. |
+| **Base de données** : SQLite (`data/blog.db`, défaut), PostgreSQL ou MySQL/MariaDB (`DATABASE_URL`) | Comptes, sessions, commentaires, abonnés, journal d'audit, clés d'accès. Accès asynchrone unique par `server/db.mjs` (voir [BASE-DE-DONNEES.md](BASE-DE-DONNEES.md)). |
 | **Fichiers** | Contenu éditorial en Markdown, réglages en JSON, médias, historique des versions. |
 
-Dépendances : uniquement `nodemailer`, `qrcode-generator` et `sharp`. Le reste (SQLite, chiffrement, TOTP, WebAuthn, ZIP, CBOR) repose sur Node ou sur du code maison sans dépendance.
+Dépendances : uniquement `nodemailer`, `qrcode-generator` et `sharp` (plus `pg` ou `mysql2`, facultatifs, si vous choisissez PostgreSQL ou MySQL). Le reste (SQLite, chiffrement, TOTP, WebAuthn, ZIP, CBOR) repose sur Node ou sur du code maison sans dépendance.
 
 ## 2. Du Markdown à la page publiée
 

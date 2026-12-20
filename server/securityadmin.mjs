@@ -18,7 +18,8 @@ export function createSecurityAdmin(D) {
   const page = (body, ctx, x = {}) => V.layout("Sécurité", `<div class="bar"><h1>Sécurité</h1></div>
 ${x.ok ? `<p class="flash ok" role="status">${esc(x.ok)}</p>` : ""}${x.err ? `<p class="flash err" role="alert">${esc(x.err)}</p>` : ""}${body}`, { ...ctx, active: "securite" });
 
-  const view = (ctx, x = {}, me = "") => {
+  const view = async (ctx, x = {}, me = "") => {
+    const noMfa = await mfaMissing();
     const c = getSecurity(), st = applyStatus(), ok = Boolean(st?.ok && st.sha === expectedSha()), helper = helperInstalled(), waf = getWaf();
     const cur = `${base()}/${publicPath(c)}/`, stPill = !helper ? '<span class="pill warn">assistant nginx absent</span>' : st?.ok === false ? '<span class="pill warn">erreur nginx</span>' : ok ? '<span class="pill ok">nginx à jour</span>' : '<span class="pill warn">application en cours</span>';
     return page(`
@@ -45,7 +46,7 @@ ${V.field("Adresses autorisées (une par ligne)", `<textarea name="list" rows="4
 
 <div class="card tight"><h2>3 · Autres protections</h2>
 <ul class="checks">
-<li>${mfaMissing() === 0 ? "✔" : "✘"} Double authentification : ${mfaMissing() === 0 ? "activée pour tous les administrateurs" : `<strong>${mfaMissing()} administrateur(s) sans double authentification</strong> — <a href="/admin/mfa">l'activer</a>`}</li>
+<li>${noMfa === 0 ? "✔" : "✘"} Double authentification : ${noMfa === 0 ? "activée pour tous les administrateurs" : `<strong>${noMfa} administrateur(s) sans double authentification</strong> — <a href="/admin/mfa">l'activer</a>`}</li>
 <li>${waf.mode === "block" ? "✔" : "⚠"} Pare-feu applicatif (WAF) : ${waf.mode === "block" ? "en blocage" : waf.mode === "detect" ? "en détection seulement" : "désactivé"} — <a href="/admin/waf">régler</a></li>
 <li>✔ Limitation des tentatives de connexion (nginx) et bannissement automatique des échecs répétés (fail2ban)</li>
 <li>✔ HTTPS strict (HSTS), cookies de session protégés, jetons CSRF sur chaque action, journal des actions — <a href="/admin/audit">consulter</a></li>
@@ -66,20 +67,20 @@ ${V.field("Adresses autorisées (une par ligne)", `<textarea name="list" rows="4
         patchSecurity((x) => { x.pending = p; x.appOnly = appOnly; });
         writeConfig();
         if (!appOnly) { const a = await waitApplied(); if (!a || a.ok === false || a.sha !== expectedSha()) { patchSecurity((x) => { x.pending = ""; }); writeConfig(); return { err: `nginx n'a pas appliqué la configuration (${a?.msg || "pas de réponse"}). Rien n'a changé.` }; } }
-        audit(s.user.id, "admin_path_prepare", req, "adresse préparée");
+        await audit(s.user.id, "admin_path_prepare", req, "adresse préparée");
         return { ok: "Nouvelle adresse préparée.", test: await selfTest(p, base()) };
       }
       case "retest": { if (!c.pending) return { err: "Aucune adresse en préparation." }; return { ok: "Test relancé.", test: await selfTest(c.pending, base()) }; }
-      case "cancel": patchSecurity((x) => { x.pending = ""; }); writeConfig(); audit(s.user.id, "admin_path_cancel", req); return { ok: "Préparation annulée." };
+      case "cancel": patchSecurity((x) => { x.pending = ""; }); writeConfig(); await audit(s.user.id, "admin_path_cancel", req); return { ok: "Préparation annulée." };
       case "activate": {
         if (!c.pending) return { err: "Aucune adresse en préparation." };
         if (f.ok1 !== "1") return { err: "Cochez la confirmation après avoir ouvert la nouvelle adresse." };
         const t = await selfTest(c.pending, base()); if (!t.ok) return { err: t.msg + " Activation refusée : vous perdriez l'accès.", test: t };
         const p = c.pending; patchSecurity((x) => { x.adminPath = p; x.pending = ""; }); writeConfig();
-        audit(s.user.id, "admin_path_activate", req, "adresse personnalisée activée");
+        await audit(s.user.id, "admin_path_activate", req, "adresse personnalisée activée");
         return { redirect: `/${p}/securite?note=${putNote("Adresse de l'administration activée : " + base() + "/" + p + "/ — notez-la, /admin est maintenant masqué.")}` };
       }
-      case "revert": { patchSecurity((x) => { x.adminPath = ""; x.pending = ""; }); writeConfig(); audit(s.user.id, "admin_path_revert", req); return { redirect: `/admin/securite?note=${putNote("Adresse /admin rétablie.")}`, raw: true }; }
+      case "revert": { patchSecurity((x) => { x.adminPath = ""; x.pending = ""; }); writeConfig(); await audit(s.user.id, "admin_path_revert", req); return { redirect: `/admin/securite?note=${putNote("Adresse /admin rétablie.")}`, raw: true }; }
       case "ip-save": {
         const on = f.on === "1", lines = String(f.list || "").split(/\s+/).filter(Boolean), good = validIps(lines);
         if (good.length !== lines.length) return { err: "Adresse invalide : IPv4 ou IPv6, avec masque éventuel (203.0.113.0/24)." };
@@ -88,7 +89,7 @@ ${V.field("Adresses autorisées (une par ligne)", `<textarea name="list" rows="4
         if (on && !ipAllowed(me, { ipAllow: { enabled: true, list: good } })) return { err: `Votre adresse actuelle (${me}) n'est pas dans la liste : vous vous verrouilleriez. Ajoutez-la.` };
         patchSecurity((x) => { x.ipAllow = { enabled: on, list: good }; }); writeConfig();
         if (helperInstalled()) { const a = await waitApplied(); if (!a || a.ok === false || a.sha !== expectedSha()) return { err: `Enregistré, mais nginx n'a pas appliqué la restriction (${a?.msg || "pas de réponse"}) ; l'application la fait respecter quand même.` }; }
-        audit(s.user.id, "admin_ip_allow", req, on ? `${good.length} adresse(s)` : "désactivée");
+        await audit(s.user.id, "admin_ip_allow", req, on ? `${good.length} adresse(s)` : "désactivée");
         return { ok: on ? `Restriction activée pour ${good.length} adresse(s).` : "Restriction désactivée." };
       }
     }
@@ -96,18 +97,18 @@ ${V.field("Adresses autorisées (une par ligne)", `<textarea name="list" rows="4
   }
 
   return async function handle(req, res, path) {
-    const s = gate(req, res); if (!s) return;
-    const sub = path.replace(/^\/admin\/securite\/?/, "").replace(/\/$/, ""), ctx = ctxOf(s), q = new URL(req.url, "http://x").searchParams, me = clientIp(req);
+    const s = await gate(req, res); if (!s) return;
+    const sub = path.replace(/^\/admin\/securite\/?/, "").replace(/\/$/, ""), ctx = await ctxOf(s), q = new URL(req.url, "http://x").searchParams, me = clientIp(req);
     if (req.method === "POST") {
       const f = Object.fromEntries(new URLSearchParams((await readBody(req, 50_000)).toString("utf8")).entries());
       if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/securite");
       let r; try { r = await act(sub, f, s, req, me); } catch (e) { r = { err: "Erreur : " + String(e.message).slice(0, 200) }; }
       if (r.redirect) { if (r.raw) res.adminRaw = true; return redirect(res, r.redirect); }
-      if (r.err) return send(res, 400, view(ctx, { err: r.err, test: r.test }, me));
-      if (r.suggest || r.test) return send(res, 200, view(ctx, { ok: r.ok, suggest: r.suggest, test: r.test }, me));
+      if (r.err) return send(res, 400, await view(ctx, { err: r.err, test: r.test }, me));
+      if (r.suggest || r.test) return send(res, 200, await view(ctx, { ok: r.ok, suggest: r.suggest, test: r.test }, me));
       return redirect(res, `/admin/securite?note=${putNote(r.ok)}`);
     }
     if (sub) return redirect(res, "/admin/securite");
-    return send(res, 200, view(ctx, { ok: q.get("note") ? takeNote(String(q.get("note")).slice(0, 12)) : "" }, me));
+    return send(res, 200, await view(ctx, { ok: q.get("note") ? takeNote(String(q.get("note")).slice(0, 12)) : "" }, me));
   };
 }

@@ -298,10 +298,10 @@ ${form(ctx, "run-cleanup", `<button class="btn ghost">Nettoyer maintenant (donn�
         const c = getAffConfig();
         if (!c.firstActivationValidated && f.confirm !== "1") return { err: "Cochez la validation de la première activation." };
         patchAffConfig((x) => { x.enabled = true; x.firstActivationValidated = true; x.amazon.enabled = true; x.mode = x.mode || "auto"; Object.keys(x.automation).forEach((k) => { x.automation[k] = k === "reports" ? x.automation[k] : true; }); });
-        audit(s.user.id, "affiliate_activated", req); logAff("info", "activation", "moteur activé par l'administrateur");
+        await audit(s.user.id, "affiliate_activated", req); logAff("info", "activation", "moteur activé par l'administrateur");
         await rebuild(); return { ok: "activated" };
       }
-      case "deactivate": patchAffConfig((x) => { x.enabled = false; }); audit(s.user.id, "affiliate_deactivated", req); logAff("warn", "deactivation", "désactivation globale"); await rebuild(); return { ok: "deactivated" };
+      case "deactivate": patchAffConfig((x) => { x.enabled = false; }); await audit(s.user.id, "affiliate_deactivated", req); logAff("warn", "deactivation", "désactivation globale"); await rebuild(); return { ok: "deactivated" };
       case "partners-save": {
         const tag = String(f.tag || "").trim();
         if (!/^[a-z0-9-]{3,40}$/.test(tag)) return { err: "Tracking ID invalide." };
@@ -311,7 +311,7 @@ ${form(ctx, "run-cleanup", `<button class="btn ghost">Nettoyer maintenant (donn�
         patchAffConfig((x) => { Object.assign(x.amazon, { partnerTag: tag, mode: ["auto", "search", "api"].includes(f.mode) ? f.mode : "auto", fallback: f.fallback === "1", showPrices: f.showprices === "1", linkTemplateValidated: f.linkok === "1", siteDeclared: f.sitedecl === "1" }); });
         if (f.cclear === "1") { for (const k of ["credentialId", "credentialSecret", "credentialVersion"]) setSecret(k, ""); }
         else { if (cid) setSecret("credentialId", cid); if (cs) setSecret("credentialSecret", cs); if (/^3\.[123]$/.test(cv)) setSecret("credentialVersion", cv); }
-        audit(s.user.id, "affiliate_partners_saved", req, cid || cs || cv ? "credentials mis à jour" : "");
+        await audit(s.user.id, "affiliate_partners_saved", req, cid || cs || cv ? "credentials mis à jour" : "");
         const cur = getAffConfig();
         if (f.cclear !== "1" && (cid || cs || cv) && api.configured() && cur.amazon.mode !== "search") {
           const r = await api.testConnection();                                // 1) test, 2) permissions, 3) éligibilité
@@ -319,39 +319,39 @@ ${form(ctx, "run-cleanup", `<button class="btn ghost">Nettoyer maintenant (donn�
         }
         await rebuild(); return { ok: "saved" };
       }
-      case "links-check": await linkAudit(); audit(s.user.id, "affiliate_link_audit", req); return { ok: "tested" };
-      case "partners-test": if (!api.configured()) return { err: "Credentials absents : renseignez Credential ID, Credential Secret et Version (3.2 pour la France), enregistrez, puis testez." }; await api.testConnection(); audit(s.user.id, "affiliate_api_test", req); return { ok: "tested" };
+      case "links-check": await linkAudit(); await audit(s.user.id, "affiliate_link_audit", req); return { ok: "tested" };
+      case "partners-test": if (!api.configured()) return { err: "Credentials absents : renseignez Credential ID, Credential Secret et Version (3.2 pour la France), enregistrez, puis testez." }; await api.testConnection(); await audit(s.user.id, "affiliate_api_test", req); return { ok: "tested" };
       case "config-save": {
         const slugs = lines(f.slugs, 200, /^[a-z0-9-]+$/), queries = lines(f.queries, 100, /^[\p{L}\p{N} +.\-]{2,80}$/u);
         patchAffConfig((x) => { x.mode = ["auto", "semi", "manual"].includes(f.mode) ? f.mode : "auto"; x.engine.minScore = clamp(f.min, 30, 100, 70); x.engine.maxPerArticle = clamp(f.max, 1, 6, 3); x.engine.autoMatch = f.autoMatch === "1"; x.engine.guaranteeAll = f.guaranteeAll === "1"; x.engine.autoRefresh = f.autoRefresh === "1"; x.exclusions.slugs = slugs; x.exclusions.queries = queries; });
-        audit(s.user.id, "affiliate_config_saved", req); reanalyzeAll(); await rebuild(); return { ok: "saved" };
+        await audit(s.user.id, "affiliate_config_saved", req); reanalyzeAll(); await rebuild(); return { ok: "saved" };
       }
       case "placements-save":
         patchAffConfig((x) => { for (const k of Object.keys(x.placements)) x.placements[k] = f[k] === "1"; x.engine.maxPerArticle = clamp(f.max, 1, 6, 3); });
-        audit(s.user.id, "affiliate_placements_saved", req); await rebuild(); return { ok: "saved" };
+        await audit(s.user.id, "affiliate_placements_saved", req); await rebuild(); return { ok: "saved" };
       case "shop-save":
         patchAffConfig((x) => { Object.assign(x.shop, { enabled: f.enabled === "1", title: String(f.title || "").replace(/[\r\n<>]/g, " ").trim().slice(0, 60) || "Boutique", intro: String(f.intro || "").replace(/[<>]/g, "").trim().slice(0, 600), perSection: clamp(f.per, 1, 12, 6), hidden: SHOP_SECTIONS.filter((s) => f["sec_" + s.id] !== "1").map((s) => s.id) }); });
-        audit(s.user.id, "affiliate_shop_saved", req); await rebuild(); return { ok: "saved" };
+        await audit(s.user.id, "affiliate_shop_saved", req); await rebuild(); return { ok: "saved" };
       case "legal-save": {
         const dfr = String(f.dfr || "").trim(), den = String(f.den || "").trim(), body = String(f.body || "").replace(/\r\n/g, "\n").trim();
         if (dfr && !/Partenaire Amazon/i.test(dfr)) return { err: "La phrase française doit mentionner « Partenaire Amazon »." };
         if (den && !/Amazon Associate/i.test(den)) return { err: "La phrase anglaise doit mentionner « Amazon Associate »." };
         if (body && !/Partenaire Amazon/i.test(body)) return { err: "Le texte de la page doit contenir la mention « Partenaire Amazon »." };
         patchAffConfig((x) => { Object.assign(x.legal, { enabled: f.enabled === "1", footerLink: f.footer === "1", title: String(f.title || "").replace(/[\r\n<>]/g, " ").trim().slice(0, 80) || "Programme Partenaires Amazon", disclosureFr: dfr, disclosureEn: den, body }); });
-        audit(s.user.id, "affiliate_legal_saved", req); await rebuild(); return { ok: "saved" };
+        await audit(s.user.id, "affiliate_legal_saved", req); await rebuild(); return { ok: "saved" };
       }
       case "automation-save":
         patchAffConfig((x) => { for (const k of Object.keys(x.automation)) x.automation[k] = f.all === "1" || f[k] === "1"; });
-        audit(s.user.id, "affiliate_automation_saved", req); return { ok: "saved" };
+        await audit(s.user.id, "affiliate_automation_saved", req); return { ok: "saved" };
       case "campaigns-save":
         patchAffConfig((x) => { x.priorities = {}; x.exclusions.topics = []; for (const t of loadDictionary()) { const v = clamp(f["prio_" + t.id], -10, 10, 0); if (v) x.priorities[t.id] = v; if (f["ex_" + t.id] === "1") x.exclusions.topics.push(t.id); } });
-        audit(s.user.id, "affiliate_campaigns_saved", req); reanalyzeAll(); await rebuild(); return { ok: "saved" };
+        await audit(s.user.id, "affiliate_campaigns_saved", req); reanalyzeAll(); await rebuild(); return { ok: "saved" };
       case "ai-save": {
         const ou = String(f.ollama || "").trim();
         if (ou) { try { const u = new URL(ou); if (!/^https?:$/.test(u.protocol) || !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|[a-z0-9-]+\.local)$/i.test(u.hostname)) throw 0; } catch { return { err: "URL Ollama invalide : adresse locale ou privée uniquement (localhost, 127.x, 10.x, 192.168.x, 172.16-31.x)." }; } }
         patchAffConfig((x) => { Object.assign(x.ai, { enabled: f.enabled === "1", provider: ["local", "mistral", "openai", "anthropic", "ollama"].includes(f.provider) ? f.provider : "local", model: String(f.model || "").replace(/[^\w.:-]/g, "").slice(0, 60), ollamaUrl: ou || x.ai.ollamaUrl, maxTokensPerCall: clamp(f.maxTokens, 100, 2000, 700), dailyTokens: clamp(f.day, 0, 5e6, 40000), monthlyTokens: clamp(f.month, 0, 5e7, 600000), timeoutMs: clamp(f.timeout, 3000, 60000, 20000) }); });
         for (const [k, n] of [["k_openai", "openai"], ["k_anthropic", "anthropic"]]) if (String(f[k] || "").trim()) setSecret(n, String(f[k]).trim());
-        audit(s.user.id, "affiliate_ai_saved", req); return { ok: "saved" };
+        await audit(s.user.id, "affiliate_ai_saved", req); return { ok: "saved" };
       }
       case "ai-run": { const n = await aiPass(); logAff("info", "ai_manual", `${n} proposition(s)`); if (n) await rebuild(); return { ok: "done" }; }
       case "run-cleanup": cleanup(); await rebuild(); return { ok: "done" };
@@ -359,13 +359,13 @@ ${form(ctx, "run-cleanup", `<button class="btn ghost">Nettoyer maintenant (donn�
         const ids = [].concat(f.id || []).filter((i) => /^[a-f0-9]{12}$/.test(i)).slice(0, 200), op = f.op;
         const sql = { block: "UPDATE aff_items SET status = 'blocked' WHERE id = ?", unblock: "UPDATE aff_items SET status = 'active' WHERE id = ?", approve: "UPDATE aff_items SET status = 'active' WHERE id = ? AND status = 'pending'", lock: "UPDATE aff_items SET locked = 1 WHERE id = ?", unlock: "UPDATE aff_items SET locked = 0 WHERE id = ?", delete: "DELETE FROM aff_items WHERE id = ?" }[op];
         if (sql) for (const id of ids) db.prepare(sql).run(id);
-        audit(s.user.id, "affiliate_catalog_bulk", req, `${op} ${ids.length}`); await rebuild(); return { ok: "done" };
+        await audit(s.user.id, "affiliate_catalog_bulk", req, `${op} ${ids.length}`); await rebuild(); return { ok: "done" };
       }
       case "article-action": {
         const slug = String(f.slug || ""), p = posts().find((x) => x.slug === slug);
         const [op, id] = String(f.op || "").split(":");
         const cfg = getAffConfig();
-        if (op === "analyze-all") { reanalyzeAll(); await rebuild(); audit(s.user.id, "affiliate_analyze_all", req); return { ok: "analyzed" }; }
+        if (op === "analyze-all") { reanalyzeAll(); await rebuild(); await audit(s.user.id, "affiliate_analyze_all", req); return { ok: "analyzed" }; }
         if (!p) return { err: "Article introuvable." };
         if (op === "analyze") reconcile(p, cfg, { force: true });
         else if (op === "regenerate") { db.prepare("DELETE FROM aff_items WHERE slug = ? AND locked = 0 AND status != 'blocked'").run(slug); reconcile(p, cfg, { force: true }); }
@@ -375,7 +375,7 @@ ${form(ctx, "run-cleanup", `<button class="btn ghost">Nettoyer maintenant (donn�
           if (op === "block") db.prepare("UPDATE aff_items SET status = 'blocked' WHERE id = ? AND slug = ?").run(id, slug);
           if (op === "unblock") db.prepare("UPDATE aff_items SET status = 'active' WHERE id = ? AND slug = ?").run(id, slug);
         }
-        audit(s.user.id, "affiliate_article_action", req, `${op} ${slug}`); await rebuild(); return { ok: "done", slug };
+        await audit(s.user.id, "affiliate_article_action", req, `${op} ${slug}`); await rebuild(); return { ok: "done", slug };
       }
       case "revenue-import": {
         let n = 0;
@@ -386,7 +386,7 @@ ${form(ctx, "run-cleanup", `<button class="btn ghost">Nettoyer maintenant (donn�
           const num = (v) => { const x = parseFloat(String(v || "0").replace(",", ".")); return Number.isFinite(x) && x >= 0 && x < 1e7 ? x : 0; };
           ins.run(d, num(c), num(e), Math.round(num(k)), Math.round(num(o))); n++;
         }
-        audit(s.user.id, "affiliate_revenue_import", req, String(n)); return { ok: "imported" };
+        await audit(s.user.id, "affiliate_revenue_import", req, String(n)); return { ok: "imported" };
       }
     }
     return { err: "Action inconnue." };
@@ -394,8 +394,8 @@ ${form(ctx, "run-cleanup", `<button class="btn ghost">Nettoyer maintenant (donn�
 
   // ---------- Routage ----------
   return async function handle(req, res, path) {
-    const s = gate(req, res); if (!s) return;
-    const sub = path.replace(/^\/admin\/monetisation\/?/, "").replace(/\/$/, ""), ctx = ctxOf(s), url = new URL(req.url, "http://x"), q = url.searchParams;
+    const s = await gate(req, res); if (!s) return;
+    const sub = path.replace(/^\/admin\/monetisation\/?/, "").replace(/\/$/, ""), ctx = await ctxOf(s), url = new URL(req.url, "http://x"), q = url.searchParams;
     const x = { ok: OK[q.get("ok")] ? q.get("ok") : "" };
     if (req.method === "POST") {
       const sp = new URLSearchParams((await readBody(req, 80_000)).toString("utf8")), f = Object.fromEntries(sp.entries());

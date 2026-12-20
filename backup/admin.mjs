@@ -104,9 +104,9 @@ ${chk("alert", c.alertOnFailure, "M'écrire en cas d'échec")}<button class="btn
 
   async function act(sub, f, s, req) {
     switch (sub) {
-      case "run": audit(s.user.id, "backup_run", req); detach(["--now"]); return { ok: "started" };
+      case "run": await audit(s.user.id, "backup_run", req); detach(["--now"]); return { ok: "started" };
       case "verify-local": { const r = await verifyRestore(null); return r.ok ? { ok: "done", note: r.msg } : { err: r.msg }; }
-      case "ret-save": patchBackup((c) => { const k = keepOf(f); c.local = { keepLast: k.last, keepDays: k.days, keepWeekly: k.weekly, keepMonthly: k.monthly }; c.frequency = f.frequency === "weekly" ? "weekly" : "daily"; c.alertOnFailure = f.alert === "1"; c.schedule = ["auto", "app", "external"].includes(f.schedule) ? f.schedule : "auto"; }); audit(s.user.id, "backup_retention", req); return { ok: "saved" };
+      case "ret-save": patchBackup((c) => { const k = keepOf(f); c.local = { keepLast: k.last, keepDays: k.days, keepWeekly: k.weekly, keepMonthly: k.monthly }; c.frequency = f.frequency === "weekly" ? "weekly" : "daily"; c.alertOnFailure = f.alert === "1"; c.schedule = ["auto", "app", "external"].includes(f.schedule) ? f.schedule : "auto"; }); await audit(s.user.id, "backup_retention", req); return { ok: "saved" };
       case "dest-add": {
         const type = TYPES[f.type] ? f.type : null; if (!type) return { err: "Type inconnu." };
         if (NEEDS_RCLONE.has(type) && !(await remotes.capabilities()).rclone) return { err: "rclone n'est pas installé sur cet hébergement : choisissez FTP, S3, WebDAV ou pCloud." };
@@ -147,23 +147,23 @@ ${chk("alert", c.alertOnFailure, "M'écrire en cas d'échec")}<button class="btn
           if (!r.ok) { dropSecrets(t.id); return { err: `${name} : ${r.msg} Rien n'a été enregistré.` }; }
           t.enabled = true; patchBackup((c) => { c.targets.push(t); });
         }
-        audit(s.user.id, "backup_dest_add", req, `${type} ${name}`);
+        await audit(s.user.id, "backup_dest_add", req, `${type} ${name}`);
         return type === "sftp" ? { ok: "added", note: "Destination ajoutée. Enregistrez maintenant l'empreinte du serveur, puis testez." } : { ok: "added", note: `${name} ajoutée et activée : ${"écriture, lecture et suppression réussies"}. Elle recevra la prochaine sauvegarde (ou cliquez « Envoyer maintenant »).` };
       }
       case "dest-keep": { const t = find(f.id); if (!t) return { err: "Destination inconnue." }; patchBackup((c) => { c.targets.find((x) => x.id === t.id).keep = keepOf(f); }); return { ok: "saved" }; }
-      case "dest-toggle": { const t = find(f.id); if (!t) return { err: "Destination inconnue." }; patchBackup((c) => { const x = c.targets.find((y) => y.id === t.id); x.enabled = !x.enabled; }); audit(s.user.id, "backup_dest_toggle", req, t.name); return { ok: "saved" }; }
-      case "dest-del": { const t = find(f.id); if (!t) return { err: "Destination inconnue." }; patchBackup((c) => { c.targets = c.targets.filter((x) => x.id !== t.id); }); dropSecrets(t.id); audit(s.user.id, "backup_dest_del", req, t.name); return { ok: "removed" }; }
-      case "dest-pin": { const t = find(f.id); if (!t || t.type !== "sftp") return { err: "Destination inconnue." }; const r = await scanHostKeys(t.host, t.port); if (!validHostKeys(r.lines)) return { err: "Clés reçues invalides." }; patchBackup((c) => { c.targets.find((x) => x.id === t.id).hostKeys = r.lines; }); audit(s.user.id, "backup_hostkey", req, t.name); return { ok: "done", note: "Empreinte enregistrée : " + r.prints.join(" ; ") + ". Comparez-la avec celle de votre hébergeur." }; }
+      case "dest-toggle": { const t = find(f.id); if (!t) return { err: "Destination inconnue." }; patchBackup((c) => { const x = c.targets.find((y) => y.id === t.id); x.enabled = !x.enabled; }); await audit(s.user.id, "backup_dest_toggle", req, t.name); return { ok: "saved" }; }
+      case "dest-del": { const t = find(f.id); if (!t) return { err: "Destination inconnue." }; patchBackup((c) => { c.targets = c.targets.filter((x) => x.id !== t.id); }); dropSecrets(t.id); await audit(s.user.id, "backup_dest_del", req, t.name); return { ok: "removed" }; }
+      case "dest-pin": { const t = find(f.id); if (!t || t.type !== "sftp") return { err: "Destination inconnue." }; const r = await scanHostKeys(t.host, t.port); if (!validHostKeys(r.lines)) return { err: "Clés reçues invalides." }; patchBackup((c) => { c.targets.find((x) => x.id === t.id).hostKeys = r.lines; }); await audit(s.user.id, "backup_hostkey", req, t.name); return { ok: "done", note: "Empreinte enregistrée : " + r.prints.join(" ; ") + ". Comparez-la avec celle de votre hébergeur." }; }
       case "dest-test": { const t = find(f.id); if (!t) return { err: "Destination inconnue." }; const r = await remotes.test(t); return r.ok ? { ok: "done", note: `${r.msg} (${r.ms} ms${r.free != null ? ", " + size(r.free) + " libres" : ""})` } : { err: `${t.name} : ${r.msg}` }; }
-      case "dest-run": { const t = find(f.id); if (!t) return { err: "Destination inconnue." }; if (!t.enabled) return { err: "Activez d'abord la destination." }; audit(s.user.id, "backup_run_one", req, t.name); detach(["--now", `--only=${t.id}`]); return { ok: "started" }; }
+      case "dest-run": { const t = find(f.id); if (!t) return { err: "Destination inconnue." }; if (!t.enabled) return { err: "Activez d'abord la destination." }; await audit(s.user.id, "backup_run_one", req, t.name); detach(["--now", `--only=${t.id}`]); return { ok: "started" }; }
       case "dest-verify": { const t = find(f.id); if (!t) return { err: "Destination inconnue." }; const r = await verifyRestore(t); return r.ok ? { ok: "done", note: r.msg } : { err: `${t.name} : ${r.msg}` }; }
     }
     return { err: "Action inconnue." };
   }
 
   return async function handle(req, res, path) {
-    const s = gate(req, res); if (!s) return;
-    const sub = path.replace(/^\/admin\/sauvegardes\/?/, "").replace(/\/$/, ""), ctx = ctxOf(s), q = new URL(req.url, "http://x").searchParams;
+    const s = await gate(req, res); if (!s) return;
+    const sub = path.replace(/^\/admin\/sauvegardes\/?/, "").replace(/\/$/, ""), ctx = await ctxOf(s), q = new URL(req.url, "http://x").searchParams;
     const x = { ok: (q.get("note") && takeNote(String(q.get("note")).slice(0, 12))) || OK[q.get("ok")] || "" };
     if (req.method === "POST") {
       const f = Object.fromEntries(new URLSearchParams((await readBody(req, 60_000)).toString("utf8")).entries());

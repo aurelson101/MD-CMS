@@ -94,17 +94,17 @@ ${V.field("Plages du CDN (une par ligne)", `<textarea name="ranges" rows="4" cla
         const m = ["revalidate", "short", "cdn"].includes(f.pages) ? f.pages : "revalidate";
         if (m === "cdn" && c.cdn.provider === "none") return { err: "Choisissez d'abord un CDN (étape 2)." };
         patchEdge((e) => { e.nginx.html = m; });
-        audit(s.user.id, "edge_pages", req, m); writeConfig(); if (hosting(getEdge()) === "shared") await rebuild?.();
+        await audit(s.user.id, "edge_pages", req, m); writeConfig(); if (hosting(getEdge()) === "shared") await rebuild?.();
         return done("Enregistré" + (hosting(getEdge()) === "shared" ? " : le fichier .htaccess a été régénéré." : " : application sur nginx en cours (quelques secondes)."));
       }
       case "cdn-choose": {
         const p = CDNS[f.provider] ? f.provider : "none"; if (p === "none") return { err: "Choisissez un CDN dans la liste." };
         patchEdge((e) => { Object.assign(e.cdn, { provider: p, realIp: false, header: "", ranges: [], rangesAt: 0, zoneId: "", pullZoneId: "", serviceId: "" }); if (p === "other" || p === "cloudfront") e.cdn.purgeOnBuild = false; });
-        audit(s.user.id, "edge_cdn", req, p); writeConfig(); return done(`${CDNS[p].label} sélectionné : complétez les informations ci-dessous.`);
+        await audit(s.user.id, "edge_cdn", req, p); writeConfig(); return done(`${CDNS[p].label} sélectionné : complétez les informations ci-dessous.`);
       }
       case "cdn-remove":
         patchEdge((e) => { Object.assign(e.cdn, { provider: "none", realIp: false, ranges: [], rangesAt: 0, zoneId: "", pullZoneId: "", serviceId: "" }); if (e.nginx.html === "cdn") e.nginx.html = "revalidate"; });
-        setSecret("cdnToken", ""); audit(s.user.id, "edge_cdn_remove", req); writeConfig(); if (hosting(getEdge()) === "shared") await rebuild?.(); return done("CDN retiré.");
+        setSecret("cdnToken", ""); await audit(s.user.id, "edge_cdn_remove", req); writeConfig(); if (hosting(getEdge()) === "shared") await rebuild?.(); return done("CDN retiré.");
       case "cdn-save": {
         const p = c.cdn.provider, h = HELP[p]; if (p === "none") return { err: "Choisissez d'abord un CDN." };
         const id = String(f.id || "").trim(); if (h && !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return { err: `${h.idLabel} invalide (lettres, chiffres, - et _ uniquement).` };
@@ -116,10 +116,10 @@ ${V.field("Plages du CDN (une par ligne)", `<textarea name="ranges" rows="4" cla
           if (CDNS[p].lists.length) { try { const n = await refreshRanges(); notes.push(`${n} plages officielles enregistrées.`); } catch (e) { patchEdge((x) => { x.cdn.realIp = false; }); writeConfig(); return { err: "Plages du CDN non récupérées (" + e.message + ") : restauration d'IP désactivée." }; } }
           else if (!validRanges(getEdge().cdn.ranges).length) { patchEdge((x) => { x.cdn.realIp = false; }); writeConfig(); return { err: "Saisissez d'abord les plages du CDN dans les réglages avancés." }; }
         }
-        audit(s.user.id, "edge_cdn_save", req, p); writeConfig(); if (hosting(getEdge()) === "shared") await rebuild?.();
+        await audit(s.user.id, "edge_cdn_save", req, p); writeConfig(); if (hosting(getEdge()) === "shared") await rebuild?.();
         return done(notes.join(" ") || "Enregistré.");
       }
-      case "cdn-purge": { const r = await purgeAll(); audit(s.user.id, "edge_purge", req, r.ok ? "ok" : "échec"); return r.ok ? done(r.msg) : { err: r.msg }; }
+      case "cdn-purge": { const r = await purgeAll(); await audit(s.user.id, "edge_purge", req, r.ok ? "ok" : "échec"); return r.ok ? done(r.msg) : { err: r.msg }; }
       case "app-save": {
         const host = String(f.rhost || "").trim(); if (!/^[A-Za-z0-9.:-]{1,100}$/.test(host)) return { err: "Hôte Redis invalide." };
         const prefix = String(f.rprefix || "blog:").trim(); if (!/^[A-Za-z0-9:_-]{1,30}$/.test(prefix)) return { err: "Préfixe Redis invalide (lettres, chiffres, : _ -)." };
@@ -128,13 +128,13 @@ ${V.field("Plages du CDN (une par ligne)", `<textarea name="ranges" rows="4" cla
         const before = getEdge().app.driver;
         patchEdge((e) => { Object.assign(e.app, { driver, ttlMin: clamp(f.ttl, 1, 1440, 60), maxMb: clamp(f.maxMb, 5, 2000, 100) }); Object.assign(e.app.redis, { host, port: clamp(f.rport, 1, 65535, 6379), db: clamp(f.rdb, 0, 15, 0), tls: f.rtls === "1", prefix }); });
         if (f.rpass) setSecret("redisPassword", String(f.rpass).slice(0, 200));
-        if (driver === "off") { audit(s.user.id, "edge_app", req, driver); return done("Cache désactivé : chaque recherche Amazon sera refaite."); }
+        if (driver === "off") { await audit(s.user.id, "edge_app", req, driver); return done("Cache désactivé : chaque recherche Amazon sera refaite."); }
         const t = await selfTest();      // on teste TOUJOURS ce qui vient d'être choisi ; en cas d'échec on revient à un moteur qui fonctionne
         if (!t.ok) { patchEdge((e) => { e.app.driver = driver === "redis" ? "disk" : before === driver ? "disk" : before; }); return { err: `${t.msg} — le cache reste sur « ${DRIVERS.find((d) => d[0] === getEdge().app.driver)?.[1].replace(" (par défaut)", "")} ».` }; }
-        audit(s.user.id, "edge_app", req, driver); return done(`Enregistré. ${t.msg}`);
+        await audit(s.user.id, "edge_app", req, driver); return done(`Enregistré. ${t.msg}`);
       }
       case "app-test": { const r = await selfTest(); return r.ok ? done(r.msg) : { err: "Test du cache : " + r.msg }; }
-      case "app-clear": await clearCache(); audit(s.user.id, "edge_clear", req); return done("Cache vidé.");
+      case "app-clear": await clearCache(); await audit(s.user.id, "edge_clear", req); return done("Cache vidé.");
       case "adv-save": {
         const ranges = String(f.ranges ?? "").split(/\s+/).filter(Boolean), good = validRanges(ranges);
         if (f.ranges !== undefined && good.length !== ranges.length) return { err: "Plage invalide : IPv4 /8 à /32 ou IPv6 /16 à /128 (par exemple 203.0.113.0/24)." };
@@ -146,15 +146,15 @@ ${V.field("Plages du CDN (une par ligne)", `<textarea name="ranges" rows="4" cla
           if (f.header !== undefined) e.cdn.header = IP_HEADERS.includes(f.header) ? f.header : "";
           if (f.ranges !== undefined) e.cdn.ranges = good;
         });
-        audit(s.user.id, "edge_advanced", req); writeConfig(); if (hosting(getEdge()) === "shared") await rebuild?.(); return done("Réglages avancés enregistrés.");
+        await audit(s.user.id, "edge_advanced", req); writeConfig(); if (hosting(getEdge()) === "shared") await rebuild?.(); return done("Réglages avancés enregistrés.");
       }
     }
     return { err: "Action inconnue." };
   }
 
   return async function handle(req, res, path) {
-    const s = gate(req, res); if (!s) return;
-    const sub = path.replace(/^\/admin\/cache\/?/, "").replace(/\/$/, ""), ctx = ctxOf(s), q = new URL(req.url, "http://x").searchParams;
+    const s = await gate(req, res); if (!s) return;
+    const sub = path.replace(/^\/admin\/cache\/?/, "").replace(/\/$/, ""), ctx = await ctxOf(s), q = new URL(req.url, "http://x").searchParams;
     if (req.method === "POST") {
       const f = Object.fromEntries(new URLSearchParams((await readBody(req, 100_000)).toString("utf8")).entries());
       if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/cache");

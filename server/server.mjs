@@ -43,9 +43,12 @@ const PORT = Number(process.env.PORT || 3100);
 const SITE_URL = process.env.SITE_URL || "https://blog.example.com";
 const SITE_ORIGIN = new URL(SITE_URL).origin;
 const NOTIFY = process.env.ADMIN_NOTIFY || "contact@example.com";
-const db = openDb();
+const db = await openDb().catch((e) => { console.error("[db]", e.message); process.exit(1); });   // message clair (pilote absent, base injoignable) plutôt qu'une trace d'erreur
 const now = () => Math.floor(Date.now() / 1000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Tâches périodiques : une erreur (base indisponible, réseau…) est journalisée et la tâche réessaie au prochain passage, sans faire tomber le serveur.
+const safe = (tag, fn) => async () => { try { await fn(); } catch (e) { console.error(`[${tag}]`, e.message); } };
+process.on("unhandledRejection", (e) => console.error("[unhandledRejection]", e?.message || e));
 
 // CSP de l'admin : scripts uniquement avec le nonce de la réponse, Trusted Types pour tout accès innerHTML.
 const csp = () => `default-src 'none'; script-src 'nonce-${nonce()}'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types blog-preview`;
@@ -92,34 +95,37 @@ const originOk = (req) => {
   if (sfs) return sfs === "same-origin";
   return req.headers.origin === SITE_ORIGIN;
 };
-const audit = (userId, event, req, detail = "") =>
-  db.prepare("INSERT INTO audit (ts, user_id, event, ip, detail) VALUES (?, ?, ?, ?, ?)").run(now(), userId ?? null, event, clientIp(req).slice(0, 64), String(detail).slice(0, 300));
+const audit = async (userId, event, req, detail = "") =>
+  (await db.prepare("INSERT INTO audit (ts, user_id, event, ip, detail) VALUES (?, ?, ?, ?, ?)").run(now(), userId ?? null, event, clientIp(req).slice(0, 64), String(detail).slice(0, 300)));
 
 // ---------- Sessions ----------
-function createSession(req, userId, stage, ttl) {
+async function createSession(req, userId, stage, ttl) {
   const token = A.randomToken();
-  db.prepare("INSERT INTO sessions (id, user_id, stage, csrf, created, expires, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+  await db.prepare("INSERT INTO sessions (id, user_id, stage, csrf, created, expires, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(A.sha256(token), userId, stage, A.randomToken(), now(), now() + ttl, clientIp(req).slice(0, 64), String(req.headers["user-agent"] || "").slice(0, 200));
   // Le cookie vit 8 h ; l'inactivité (30 min) et la durée absolue sont imposées côté serveur.
   return cookie(token, stage === "ok" ? 8 * 3600 : ttl);
 }
-function getSession(req) {
+async function getSession(req) {
   const tok = cookies(req)["__Host-sid"];
   if (!tok) return null;
   const id = A.sha256(tok);
-  const s = db.prepare("SELECT * FROM sessions WHERE id = ?").get(id);
+  const s = await db.prepare("SELECT * FROM sessions WHERE id = ?").get(id);
   if (!s) return null;
-  if (s.expires < now()) { db.prepare("DELETE FROM sessions WHERE id = ?").run(id); return null; }
-  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(s.user_id);
+  if (s.expires < now()) { await db.prepare("DELETE FROM sessions WHERE id = ?").run(id); return null; }
+  const user = await db.prepare("SELECT * FROM users WHERE id = ?").get(s.user_id);
   if (!user) return null;
-  if (s.stage === "ok") db.prepare("UPDATE sessions SET expires = ? WHERE id = ?").run(Math.min(now() + 1800, s.created + 8 * 3600), id);
+  if (s.stage === "ok") {   // expiration glissante : on n'écrit que si elle avance d'au moins une minute (évite une écriture à chaque requête)
+    const exp = Math.min(now() + 1800, s.created + 8 * 3600);
+    if (exp - s.expires >= 60) await db.prepare("UPDATE sessions SET expires = ? WHERE id = ?").run(exp, id);
+  }
   return { ...s, user, id };
 }
-const dropSession = (req) => { const t = cookies(req)["__Host-sid"]; if (t) db.prepare("DELETE FROM sessions WHERE id = ?").run(A.sha256(t)); };
-const rotate = (req, s, stage, ttl) => { db.prepare("DELETE FROM sessions WHERE id = ?").run(s.id); return createSession(req, s.user.id, stage, ttl); };
+const dropSession = async (req) => { const t = cookies(req)["__Host-sid"]; if (t) await db.prepare("DELETE FROM sessions WHERE id = ?").run(A.sha256(t)); };
+const rotate = async (req, s, stage, ttl) => { await db.prepare("DELETE FROM sessions WHERE id = ?").run(s.id); return await createSession(req, s.user.id, stage, ttl); };
 
-function gate(req, res, stage = "ok", { mustChangeOk = false } = {}) {
-  const s = getSession(req);
+async function gate(req, res, stage = "ok", { mustChangeOk = false } = {}) {
+  const s = await getSession(req);
   if (!s) { redirect(res, "/admin/login"); return null; }
   if (s.stage !== stage) { redirect(res, s.stage === "mfa" ? "/admin/mfa" : s.stage === "enroll" ? "/admin/mfa/setup" : "/admin/posts"); return null; }
   if (stage === "ok" && s.user.must_change && !mustChangeOk) { redirect(res, "/admin/password"); return null; }
@@ -127,7 +133,7 @@ function gate(req, res, stage = "ok", { mustChangeOk = false } = {}) {
 }
 const csrfOk = (req, s, f) => A.safeEqual(req.headers["x-csrf"] || f?._csrf || "", s.csrf);
 const canArea = (user, area) => V.canArea(user, area);
-const ctxOf = (s) => ({ user: s.user, csrf: s.csrf, pending: db.prepare("SELECT COUNT(*) n FROM comments WHERE status = 'pending'").get().n });
+const ctxOf = async (s) => ({ user: s.user, csrf: s.csrf, pending: (await db.prepare("SELECT COUNT(*) n FROM comments WHERE status = 'pending'").get()).n });
 const msgOf = (req) => { const m = new URL(req.url, "http://x").searchParams.get("m"); return V.MESSAGES[m] ? m : undefined; };
 const badCsrf = (res, back = "/admin/posts") => send(res, 403, V.simplePage("Requête invalide", "Jeton CSRF invalide.", [back, "Retour"]));
 
@@ -237,92 +243,92 @@ const MAX_UPLOAD = 12 * 1024 * 1024; // les photos sont redimensionnées et conv
 
 // ---------- Connexion ----------
 // La connexion par clé d'accès n'est proposée que si au moins une clé est enregistrée
-const hasPasskeys = () => Boolean(db.prepare("SELECT 1 FROM passkeys LIMIT 1").get());
-const loginPage = (err, msg) => V.loginPage(err, msg, hasPasskeys());
+const hasPasskeys = async () => Boolean(await db.prepare("SELECT 1 FROM passkeys LIMIT 1").get());
+const loginPage = async (err, msg) => V.loginPage(err, msg, await hasPasskeys());
 async function handleLogin(req, res) {
   const f = await form(req, 5_000), ip = clientIp(req);
-  if (limited(`login:${ip}`, 10, 15 * 60_000)) return send(res, 429, loginPage("Trop de tentatives. Réessayez dans quelques minutes."));
+  if (limited(`login:${ip}`, 10, 15 * 60_000)) return send(res, 429, await loginPage("Trop de tentatives. Réessayez dans quelques minutes."));
   const email = String(f.email || "").trim().toLowerCase().slice(0, 200);
-  const u = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
+  const u = await db.prepare("SELECT * FROM users WHERE email = ?").get(email);
   const blocked = failCount(`ip:${ip}:${email}`, 15 * 60_000) >= 5 || failCount(`acct:${email}`, 3600_000) >= 30;
   const ok = await A.verifyPassword(String(f.password || "").slice(0, 200), u?.pw_hash);
   if (!u || blocked || !ok) {
     if (!blocked) { addFail(`ip:${ip}:${email}`); addFail(`acct:${email}`); }
-    audit(u?.id, blocked ? "login_blocked" : "login_fail", req, email.slice(0, 80));
-    return send(res, 401, loginPage("Identifiants invalides ou trop de tentatives."));
+    await audit(u?.id, blocked ? "login_blocked" : "login_fail", req, email.slice(0, 80));
+    return send(res, 401, await loginPage("Identifiants invalides ou trop de tentatives."));
   }
-  audit(u.id, "password_ok", req);
-  redirect(res, u.totp_enabled ? "/admin/mfa" : "/admin/mfa/setup", { "set-cookie": createSession(req, u.id, u.totp_enabled ? "mfa" : "enroll", 600) });
+  await audit(u.id, "password_ok", req);
+  redirect(res, u.totp_enabled ? "/admin/mfa" : "/admin/mfa/setup", { "set-cookie": await createSession(req, u.id, u.totp_enabled ? "mfa" : "enroll", 600) });
 }
 
-function loginSucceeded(req, u) {
+async function loginSucceeded(req, u) {
   const ip = clientIp(req).slice(0, 64);
-  const known = db.prepare("SELECT 1 FROM audit WHERE user_id = ? AND event = 'login_ok' AND ip = ? LIMIT 1").get(u.id, ip);
-  const first = !db.prepare("SELECT 1 FROM audit WHERE user_id = ? AND event = 'login_ok' LIMIT 1").get(u.id);
-  audit(u.id, "login_ok", req);
+  const known = await db.prepare("SELECT 1 FROM audit WHERE user_id = ? AND event = 'login_ok' AND ip = ? LIMIT 1").get(u.id, ip);
+  const first = !(await db.prepare("SELECT 1 FROM audit WHERE user_id = ? AND event = 'login_ok' LIMIT 1").get(u.id));
+  await audit(u.id, "login_ok", req);
   if (!known && !first) sendMail({ to: u.email, ...T.loginAlertMail({ ip, ua: String(req.headers["user-agent"] || "").slice(0, 120), when: new Date().toLocaleString("fr-FR") }) });
 }
 
 async function handleMfa(req, res) {
-  const s = gate(req, res, "mfa"); if (!s) return;
+  const s = await gate(req, res, "mfa"); if (!s) return;
   if (req.method === "GET") return send(res, 200, V.mfaPage(s.csrf));
   const f = await form(req, 2_000);
   if (!csrfOk(req, s, f)) return send(res, 403, V.mfaPage(s.csrf, "Requête invalide."));
-  // Relecture APRÈS l'await : node:sqlite est synchrone, donc lecture → contrôle → écriture s'exécutent sans
-  // interruption. Sinon deux requêtes simultanées partiraient de la même ligne (rejeu TOTP, code de secours « ressuscité »).
-  const u = db.prepare("SELECT * FROM users WHERE id = ?").get(s.user.id), code = String(f.code || "").trim().toLowerCase();
+  // La base est asynchrone : deux requêtes simultanées peuvent lire la même ligne. L'écriture est donc conditionnelle
+  // (compare-and-set) et n'est acceptée que si elle a modifié exactement une ligne — sinon rejeu TOTP ou code de secours réutilisé.
+  const u = await db.prepare("SELECT * FROM users WHERE id = ?").get(s.user.id), code = String(f.code || "").trim().toLowerCase();
   if (!u) return redirect(res, "/admin/login");
   let good = false;
   const step = A.verifyTotp(A.decrypt(u.totp_secret), code, u.totp_last_step);
-  if (step) { db.prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, u.id); good = true; }
+  if (step) good = (await db.prepare("UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?").run(step, u.id, step)).changes === 1;
   else {
     const hashes = JSON.parse(u.recovery), h = A.sha256(code);
-    if (hashes.includes(h)) { db.prepare("UPDATE users SET recovery = ? WHERE id = ?").run(JSON.stringify(hashes.filter((x) => x !== h)), u.id); good = true; audit(u.id, "recovery_code_used", req); }
+    if (hashes.includes(h) && (await db.prepare("UPDATE users SET recovery = ? WHERE id = ? AND recovery = ?").run(JSON.stringify(hashes.filter((x) => x !== h)), u.id, u.recovery)).changes === 1) { good = true; await audit(u.id, "recovery_code_used", req); }
   }
   if (!good) {
-    audit(u.id, "mfa_fail", req);
-    if (limited(`mfa:${u.id}`, 5, 10 * 60_000)) { db.prepare("DELETE FROM sessions WHERE id = ?").run(s.id); return redirect(res, "/admin/login"); }
+    await audit(u.id, "mfa_fail", req);
+    if (limited(`mfa:${u.id}`, 5, 10 * 60_000)) { await db.prepare("DELETE FROM sessions WHERE id = ?").run(s.id); return redirect(res, "/admin/login"); }
     return send(res, 401, V.mfaPage(s.csrf, "Code invalide."));
   }
-  loginSucceeded(req, u);
-  redirect(res, "/admin/posts", { "set-cookie": rotate(req, s, "ok", 1800) });
+  await loginSucceeded(req, u);
+  redirect(res, "/admin/posts", { "set-cookie": await rotate(req, s, "ok", 1800) });
 }
 
 async function handleMfaSetup(req, res) {
-  const s = gate(req, res, "enroll"); if (!s) return;
+  const s = await gate(req, res, "enroll"); if (!s) return;
   const u = s.user;
   let secret = u.totp_secret ? A.decrypt(u.totp_secret) : null;
-  if (!secret) { secret = A.newTotpSecret(); db.prepare("UPDATE users SET totp_secret = ? WHERE id = ?").run(A.encrypt(secret), u.id); }
+  if (!secret) { secret = A.newTotpSecret(); await db.prepare("UPDATE users SET totp_secret = ? WHERE id = ?").run(A.encrypt(secret), u.id); }
   const page = (err) => {
     const q = qrcode(0, "M"); q.addData(A.totpUri(secret, u.email)); q.make();
     return V.mfaSetupPage(s.csrf, q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }), secret, err);
   };
-  if (req.method === "GET") return send(res, 200, page());
+  if (req.method === "GET") return send(res, 200, await page());
   const f = await form(req, 2_000);
-  if (!csrfOk(req, s, f)) return send(res, 403, page("Requête invalide."));
+  if (!csrfOk(req, s, f)) return send(res, 403, await page("Requête invalide."));
   const step = A.verifyTotp(secret, String(f.code || "").trim(), 0);
-  if (!step) { audit(u.id, "mfa_setup_fail", req); return send(res, 401, page("Code invalide. Vérifiez l'heure de votre téléphone.")); }
+  if (!step) { await audit(u.id, "mfa_setup_fail", req); return send(res, 401, await page("Code invalide. Vérifiez l'heure de votre téléphone.")); }
   const { codes, hashes } = A.newRecoveryCodes();
-  db.prepare("UPDATE users SET totp_enabled = 1, totp_last_step = ?, recovery = ? WHERE id = ?").run(step, JSON.stringify(hashes), u.id);
-  audit(u.id, "mfa_enabled", req);
-  loginSucceeded(req, u);
-  send(res, 200, V.recoveryPage(s.csrf, codes), { "set-cookie": rotate(req, s, "ok", 1800) });
+  await db.prepare("UPDATE users SET totp_enabled = 1, totp_last_step = ?, recovery = ? WHERE id = ?").run(step, JSON.stringify(hashes), u.id);
+  await audit(u.id, "mfa_enabled", req);
+  await loginSucceeded(req, u);
+  send(res, 200, V.recoveryPage(s.csrf, codes), { "set-cookie": await rotate(req, s, "ok", 1800) });
 }
 
 async function handlePassword(req, res) {
-  const s = gate(req, res, "ok", { mustChangeOk: true }); if (!s) return;
-  const forced = Boolean(s.user.must_change), ctx = ctxOf(s);
+  const s = await gate(req, res, "ok", { mustChangeOk: true }); if (!s) return;
+  const forced = Boolean(s.user.must_change), ctx = await ctxOf(s);
   if (req.method === "GET") return send(res, 200, V.passwordPage(ctx, forced));
   const f = await form(req, 5_000);
   if (!csrfOk(req, s, f)) return send(res, 403, V.passwordPage(ctx, forced, "Requête invalide."));
   const fail = (m) => send(res, 400, V.passwordPage(ctx, forced, m));
-  if (!(await A.verifyPassword(String(f.current || "").slice(0, 200), s.user.pw_hash))) { audit(s.user.id, "password_change_fail", req); return fail("Mot de passe actuel incorrect."); }
-  if (f.password !== f.password2) return fail("Les deux mots de passe diffèrent.");
-  const problem = A.passwordProblem(f.password, s.user.email); if (problem) return fail(problem);
-  if (f.password === f.current) return fail("Le nouveau mot de passe doit être différent.");
-  db.prepare("UPDATE users SET pw_hash = ?, must_change = 0 WHERE id = ?").run(await A.hashPassword(f.password), s.user.id);
-  db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(s.user.id, s.id);
-  audit(s.user.id, "password_changed", req);
+  if (!(await A.verifyPassword(String(f.current || "").slice(0, 200), s.user.pw_hash))) { await audit(s.user.id, "password_change_fail", req); return await fail("Mot de passe actuel incorrect."); }
+  if (f.password !== f.password2) return await fail("Les deux mots de passe diffèrent.");
+  const problem = A.passwordProblem(f.password, s.user.email); if (problem) return await fail(problem);
+  if (f.password === f.current) return await fail("Le nouveau mot de passe doit être différent.");
+  await db.prepare("UPDATE users SET pw_hash = ?, must_change = 0 WHERE id = ?").run(await A.hashPassword(f.password), s.user.id);
+  await db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(s.user.id, s.id);
+  await audit(s.user.id, "password_changed", req);
   redirect(res, "/admin/posts?m=pw");
 }
 
@@ -330,33 +336,35 @@ async function handleForgot(req, res) {
   if (req.method === "GET") return send(res, 200, V.forgotPage());
   const f = await form(req, 2_000), ip = clientIp(req);
   if (limited(`forgot:${ip}`, 5, 3600_000)) return send(res, 429, V.forgotPage("Trop de demandes. Réessayez plus tard."));
-  const u = db.prepare("SELECT * FROM users WHERE email = ?").get(String(f.email || "").trim().toLowerCase());
-  if (u && !db.prepare("SELECT 1 FROM resets WHERE user_id = ? AND expires > ?").get(u.id, now() + 1680)) {
+  const u = await db.prepare("SELECT * FROM users WHERE email = ?").get(String(f.email || "").trim().toLowerCase());
+  if (u && !(await db.prepare("SELECT 1 FROM resets WHERE user_id = ? AND expires > ?").get(u.id, now() + 1680))) {
     const token = A.randomToken();
-    db.prepare("INSERT INTO resets (id, user_id, expires) VALUES (?, ?, ?)").run(A.sha256(token), u.id, now() + 1800);
-    audit(u.id, "reset_requested", req);
+    await db.prepare("INSERT INTO resets (id, user_id, expires) VALUES (?, ?, ?)").run(A.sha256(token), u.id, now() + 1800);
+    await audit(u.id, "reset_requested", req);
     sendMail({ to: u.email, ...T.resetMail({ url: `${SITE_URL}/admin/reset?token=${token}` }) });
   }
   send(res, 200, V.forgotPage(null, "reset")); // réponse identique que le compte existe ou non
 }
 
 async function handleReset(req, res, url) {
-  const check = (t) => db.prepare("SELECT * FROM resets WHERE id = ? AND used = 0 AND expires > ?").get(A.sha256(String(t || "")), now());
+  const check = async (t) => (await db.prepare("SELECT * FROM resets WHERE id = ? AND used = 0 AND expires > ?").get(A.sha256(String(t || "")), now()));
   if (req.method === "GET") {
     const t = url.searchParams.get("token");
-    return check(t) ? send(res, 200, V.resetPage(t)) : send(res, 400, V.forgotPage("Lien invalide ou expiré."));
+    return (await check(t)) ? send(res, 200, V.resetPage(t)) : send(res, 400, V.forgotPage("Lien invalide ou expiré."));
   }
   const f = await form(req, 5_000);
   if (limited(`reset:${clientIp(req)}`, 10, 3600_000)) return send(res, 429, V.forgotPage("Trop de tentatives."));
-  const r = check(f.token);
+  const r = await check(f.token);
   if (!r) return send(res, 400, V.forgotPage("Lien invalide ou expiré."));
-  const u = db.prepare("SELECT * FROM users WHERE id = ?").get(r.user_id);
+  const u = await db.prepare("SELECT * FROM users WHERE id = ?").get(r.user_id);
   const problem = f.password !== f.password2 ? "Les deux mots de passe diffèrent." : A.passwordProblem(f.password, u.email);
   if (problem) return send(res, 400, V.resetPage(f.token, problem));
-  db.prepare("UPDATE users SET pw_hash = ?, must_change = 0 WHERE id = ?").run(await A.hashPassword(f.password), u.id);
-  db.prepare("UPDATE resets SET used = 1 WHERE user_id = ?").run(u.id);
-  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(u.id);
-  audit(u.id, "password_reset", req);
+  // Le lien est consommé AVANT le hachage (lent) : deux envois simultanés du même lien ne peuvent pas réussir tous les deux.
+  if (!(await db.prepare("UPDATE resets SET used = 1 WHERE id = ? AND used = 0 AND expires > ?").run(r.id, now())).changes) return send(res, 400, V.forgotPage("Lien invalide ou expiré."));
+  await db.prepare("UPDATE users SET pw_hash = ?, must_change = 0 WHERE id = ?").run(await A.hashPassword(f.password), u.id);
+  await db.prepare("UPDATE resets SET used = 1 WHERE user_id = ?").run(u.id);
+  await db.prepare("DELETE FROM sessions WHERE user_id = ?").run(u.id);
+  await audit(u.id, "password_reset", req);
   redirect(res, "/admin/login?m=resetok");
 }
 
@@ -385,23 +393,23 @@ const itemToForm = (it) => ({ autonews: "", pinned: it.pinned ? "1" : "", start:
 const uniqueSlug = (kind, base) => { let n = 1, s; do { s = n === 1 ? `${base}-copie` : `${base}-copie-${n}`; n++; } while (readItem(kind, s)); return s; };
 
 async function handleContent(req, res, kind, slug, action) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: `${kind}s` };
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: `${kind}s` };
   const blank = { slug: "", title: "", date: todayParis(), description: "", tags: [], series: "", draft: true, comments: true, order: 99, body: "" };
-  const extraOf = (it, viewing = null) => ({ media: listMedia().filter((m) => m.name.endsWith(".webp")).slice(0, 60).map((m) => m.thumb), versions: it.slug ? versions(kind, it.slug) : [], notes: kind === "post" && it.slug ? db.prepare("SELECT * FROM review_notes WHERE slug = ? ORDER BY done, id DESC LIMIT 100").all(it.slug) : [], review: previewsFile()[it.slug] ? `${SITE_URL}/relecture/${previewsFile()[it.slug]}/` : null, reviewExp: readJsonFile("preview-expiry.json")[it.slug] || 0, feedback: kind === "post" && it.slug ? db.prepare("SELECT vote, comment, created_at FROM helpful WHERE slug = ? AND comment <> '' ORDER BY created_at DESC LIMIT 30").all(it.slug) : [], viewing, seriesList: [...new Set(listItems("post", { drafts: true }).map((p) => p.series).filter(Boolean))] });
+  const extraOf = async (it, viewing = null) => ({ media: listMedia().filter((m) => m.name.endsWith(".webp")).slice(0, 60).map((m) => m.thumb), versions: it.slug ? versions(kind, it.slug) : [], notes: kind === "post" && it.slug ? (await db.prepare("SELECT * FROM review_notes WHERE slug = ? ORDER BY done, id DESC LIMIT 100").all(it.slug)) : [], review: previewsFile()[it.slug] ? `${SITE_URL}/relecture/${previewsFile()[it.slug]}/` : null, reviewExp: readJsonFile("preview-expiry.json")[it.slug] || 0, feedback: kind === "post" && it.slug ? (await db.prepare("SELECT vote, comment, created_at FROM helpful WHERE slug = ? AND comment <> '' ORDER BY created_at DESC LIMIT 30").all(it.slug)) : [], viewing, seriesList: [...new Set(listItems("post", { drafts: true }).map((p) => p.series).filter(Boolean))] });
 
   if (req.method === "GET") {
     if (!slug) {
       const stats = {};
       if (kind === "post") {
-        for (const r of db.prepare("SELECT slug, SUM(n) n FROM reactions GROUP BY slug").all()) (stats[r.slug] ||= {}).reactions = r.n;
-        for (const r of db.prepare("SELECT slug, SUM(vote) yes, COUNT(*) - SUM(vote) no FROM helpful GROUP BY slug").all()) (stats[r.slug] ||= {}).helpful = [r.yes, r.no];
-        for (const r of db.prepare("SELECT slug, SUM(n) n, SUM(CASE WHEN day >= ? THEN n ELSE 0 END) m FROM page_views GROUP BY slug").all(new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10))) Object.assign(stats[r.slug] ||= {}, { views: r.n, views30: r.m });
-        for (const r of db.prepare("SELECT slug, COUNT(*) n FROM comments WHERE status = 'approved' GROUP BY slug").all()) (stats[r.slug] ||= {}).comments = r.n;
+        for (const r of await db.prepare("SELECT slug, SUM(n) n FROM reactions GROUP BY slug").all()) (stats[r.slug] ||= {}).reactions = r.n;
+        for (const r of await db.prepare("SELECT slug, SUM(vote) yes, COUNT(*) - SUM(vote) no FROM helpful GROUP BY slug").all()) (stats[r.slug] ||= {}).helpful = [r.yes, r.no];
+        for (const r of await db.prepare("SELECT slug, SUM(n) n, SUM(CASE WHEN day >= ? THEN n ELSE 0 END) m FROM page_views GROUP BY slug").all(new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10))) Object.assign(stats[r.slug] ||= {}, { views: r.n, views30: r.m });
+        for (const r of await db.prepare("SELECT slug, COUNT(*) n FROM comments WHERE status = 'approved' GROUP BY slug").all()) (stats[r.slug] ||= {}).comments = r.n;
       }
       return send(res, 200, V.listPage({ ...ctx, msg: msgOf(req), staleMonths: getSite().staleMonths }, kind, listItems(kind, { drafts: true }), stats, { s: new URL(req.url, "http://x").searchParams.get("s"), q: new URL(req.url, "http://x").searchParams.get("q"), p: new URL(req.url, "http://x").searchParams.get("p") }));
     }
-    if (slug === "new") return send(res, 200, V.editPage(ctx, kind, blank, true, null, allTags(), extraOf(blank)));
+    if (slug === "new") return send(res, 200, V.editPage(ctx, kind, blank, true, null, allTags(), await extraOf(blank)));
     const it = readItem(kind, slug);
     if (!it) return send(res, 404, V.simplePage("Introuvable", "Cet élément n'existe pas.", ["/admin/posts", "Retour"]));
     if (action === "translate" && kind === "post") {
@@ -416,9 +424,9 @@ async function handleContent(req, res, kind, slug, action) {
     const v = new URL(req.url, "http://x").searchParams.get("v");
     if (v) {
       const raw = readVersion(kind, slug, v);
-      if (raw) { try { return send(res, 200, V.editPage({ ...ctx, msg: "version" }, kind, { ...parse(raw, slug, kind) }, false, null, allTags(), extraOf(it, Number(v)))); } catch { /* version illisible : on affiche la version courante */ } }
+      if (raw) { try { return send(res, 200, V.editPage({ ...ctx, msg: "version" }, kind, { ...parse(raw, slug, kind) }, false, null, allTags(), await extraOf(it, Number(v)))); } catch { /* version illisible : on affiche la version courante */ } }
     }
-    return send(res, 200, V.editPage({ ...ctx, msg: msgOf(req) }, kind, it, false, new URL(req.url, "http://x").searchParams.get("e")?.slice(0, 200) || null, allTags(), extraOf(it)));
+    return send(res, 200, V.editPage({ ...ctx, msg: msgOf(req) }, kind, it, false, new URL(req.url, "http://x").searchParams.get("e")?.slice(0, 200) || null, allTags(), await extraOf(it)));
   }
 
   // Import d'un fichier Markdown (corps brut) depuis la liste : toujours créé en brouillon
@@ -438,7 +446,7 @@ async function handleContent(req, res, kind, slug, action) {
     while (RESERVED.has(out) || readItem(kind, out)) out = `${base}-${n++}`;
     try { saveItem(kind, { ...itemToForm({ ...it, slug: out }), slug: out, draft: true }); }
     catch (e) { return json(res, 400, { error: e.message }); }
-    audit(s.user.id, `${kind}_imported`, req, out);
+    await audit(s.user.id, `${kind}_imported`, req, out);
     await rebuild();
     return json(res, 200, { url: `/admin/${kind}s/${out}?m=draft` });
   }
@@ -455,42 +463,42 @@ async function handleContent(req, res, kind, slug, action) {
       else if (act === "draft") { if (!it.draft) saveItem(kind, { ...itemToForm(it), draft: true }); }
       else if (!it.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) saveItem(kind, { ...itemToForm(it), draft: it.draft, tags: [...it.tags, tag].join(", ") });
     }
-    audit(s.user.id, `${kind}_bulk_${act}`, req, `${slugs.length} élément(s)`);
+    await audit(s.user.id, `${kind}_bulk_${act}`, req, `${slugs.length} élément(s)`);
     await rebuild(); return redirect(res, `/admin/${kind}s?m=bulk`);
   }
   const f = await form(req, 400_000);
   if (!csrfOk(req, s, f)) return badCsrf(res);
-  if (action === "delete") { snapshot(kind, slug); deleteItem(kind, slug); audit(s.user.id, `${kind}_deleted`, req, slug); await rebuild(); return redirect(res, `/admin/${kind}s?m=deleted`); }
+  if (action === "delete") { snapshot(kind, slug); deleteItem(kind, slug); await audit(s.user.id, `${kind}_deleted`, req, slug); await rebuild(); return redirect(res, `/admin/${kind}s?m=deleted`); }
   if (action === "translate" && kind === "post") { // traduction d'une langue activée : générer (modèle de langage), enregistrer, supprimer
     const it = readItem("post", slug); if (!it) return redirect(res, "/admin/posts");
     const cfgL = getLangConfig(), lang = cfgL.enabled.includes(f.lang) ? f.lang : null;
     if (!lang) return redirect(res, "/admin/langues");
     const back = (m) => redirect(res, `/admin/posts/${slug}/translate?lang=${lang}&m=${m}`);
     const fail = (e) => redirect(res, `/admin/posts/${slug}/translate?lang=${lang}&e=${encodeURIComponent(String(e.message).slice(0, 200))}`);
-    if (f.op === "delete") { deleteTranslation(slug, lang); trForget(slug, lang); audit(s.user.id, "translation_deleted", req, `${slug} ${lang}`); await rebuild(); return back("tr-deleted"); }
+    if (f.op === "delete") { deleteTranslation(slug, lang); trForget(slug, lang); await audit(s.user.id, "translation_deleted", req, `${slug} ${lang}`); await rebuild(); return back("tr-deleted"); }
     if (f.op === "generate") {
       if (limited(`tr:${s.user.id}`, 20, 3600_000)) return back("tr-limit");
-      try { await trGenerate(slug, lang, { publish: false, auto: false }); } catch (e) { return fail(e); }
-      audit(s.user.id, "translation_generated", req, `${slug} ${lang}`);
+      try { await trGenerate(slug, lang, { publish: false, auto: false }); } catch (e) { return await fail(e); }
+      await audit(s.user.id, "translation_generated", req, `${slug} ${lang}`);
       return back("tr-generated");
     }
     try { saveTranslation(slug, { title: f.title, description: f.description, body: f.body, date: it.date, draft: f.publish !== "1" }, lang); trMarkManual(slug, lang, it); }
-    catch (e) { return fail(e); }
-    audit(s.user.id, f.publish === "1" ? "translation_published" : "translation_saved", req, `${slug} ${lang}`);
+    catch (e) { return await fail(e); }
+    await audit(s.user.id, f.publish === "1" ? "translation_published" : "translation_saved", req, `${slug} ${lang}`);
     await rebuild();
     return back("tr-saved");
   }
   if (action === "notes") { // remarques de relecture : marquer comme traitée / supprimer
     const id = Number(f.id);
-    if (f.op === "delete") db.prepare("DELETE FROM review_notes WHERE id = ? AND slug = ?").run(id, slug);
-    else db.prepare("UPDATE review_notes SET done = 1 - done WHERE id = ? AND slug = ?").run(id, slug);
+    if (f.op === "delete") await db.prepare("DELETE FROM review_notes WHERE id = ? AND slug = ?").run(id, slug);
+    else await db.prepare("UPDATE review_notes SET done = 1 - done WHERE id = ? AND slug = ?").run(id, slug);
     return redirect(res, `/admin/${kind}s/${slug}`);
   }
   if (action === "duplicate") {
     const it = readItem(kind, slug); if (!it) return redirect(res, `/admin/${kind}s`);
     const copy = uniqueSlug(kind, slug);
     saveItem(kind, { ...itemToForm(it), slug: copy, title: `${it.title} (copie)`, pinned: "", start: "", changes: [], date: kind === "post" ? todayParis() : it.date, draft: true });
-    audit(s.user.id, `${kind}_duplicated`, req, `${slug} -> ${copy}`);
+    await audit(s.user.id, `${kind}_duplicated`, req, `${slug} -> ${copy}`);
     await rebuild();
     return redirect(res, `/admin/${kind}s/${copy}?m=draft`);
   }
@@ -498,7 +506,7 @@ async function handleContent(req, res, kind, slug, action) {
     if (kind !== "post" || !readItem("post", slug)) return redirect(res, `/admin/${kind}s`);
     const all = previewsFile();
     if (all[slug]) removePreview(all, slug); else createPreview(all, slug);
-    audit(s.user.id, all[slug] ? "review_link_created" : "review_link_removed", req, slug);
+    await audit(s.user.id, all[slug] ? "review_link_created" : "review_link_removed", req, slug);
     await rebuild();
     return redirect(res, `/admin/${kind}s/${slug}?m=${all[slug] ? "review" : "reviewoff"}`);
   }
@@ -517,19 +525,19 @@ async function handleContent(req, res, kind, slug, action) {
       if (cur) {
         const all = previewsFile();
         if (!all[saved]) createPreview(all, saved);
-        audit(s.user.id, "post_preview_saved", req, saved);
-        db.prepare("DELETE FROM drafts WHERE user_id = ? AND key IN (?, ?)").run(s.user.id, `${kind}:new`, `${kind}:${saved}`);
+        await audit(s.user.id, "post_preview_saved", req, saved);
+        await db.prepare("DELETE FROM drafts WHERE user_id = ? AND \"key\" IN (?, ?)").run(s.user.id, `${kind}:new`, `${kind}:${saved}`);
         const r = await rebuild();
         if (!r.ok) return redirect(res, `/admin/posts/${saved}?e=${encodeURIComponent("Aperçu indisponible : la génération du site a échoué.")}`);
         return redirect(res, `/relecture/${previewsFile()[saved]}/`);
       }
-      db.prepare("DELETE FROM drafts WHERE user_id = ? AND key IN (?, ?)").run(s.user.id, `${kind}:new`, `${kind}:${saved}`);
+      await db.prepare("DELETE FROM drafts WHERE user_id = ? AND \"key\" IN (?, ?)").run(s.user.id, `${kind}:new`, `${kind}:${saved}`);
       const scheduled = kind === "post" && !data.draft && isFuture(data.date, data.time);
-      audit(s.user.id, `${kind}_${data.draft ? "draft_saved" : scheduled ? "scheduled" : "published"}`, req, saved);
+      await audit(s.user.id, `${kind}_${data.draft ? "draft_saved" : scheduled ? "scheduled" : "published"}`, req, saved);
       await rebuild();
       return redirect(res, `/admin/${kind}s/${saved}?m=${data.draft ? "draft" : scheduled ? "scheduled" : "saved"}`);
     } catch (e) {
-      return send(res, 400, V.editPage(ctx, kind, { ...blank, ...data, tags: String(f.tags || "").split(",").map((t) => t.trim()).filter(Boolean) }, f.isNew === "1", e.message, allTags(), extraOf(blank)));
+      return send(res, 400, V.editPage(ctx, kind, { ...blank, ...data, tags: String(f.tags || "").split(",").map((t) => t.trim()).filter(Boolean) }, f.isNew === "1", e.message, allTags(), await extraOf(blank)));
     }
   }
   send(res, 404, V.simplePage("Introuvable", "Action inconnue."));
@@ -545,8 +553,8 @@ function notifyReply(target, reply) {
   sendMail({ to: target.email, ...T.replyMail({ postTitle: post.title, replyUrl: `${SITE_URL}/${target.slug}/#c${reply.id}`, name: reply.name, body: reply.body, stopUrl: `${SITE_URL}/api/stop-notify?c=${target.id}&t=${stopToken(target.id)}` }) });
 }
 async function handleComments(req, res, id, action) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = ctxOf(s);
+  const s = await gate(req, res); if (!s) return;
+  const ctx = await ctxOf(s);
   if (req.method === "GET") {
     const q = new URL(req.url, "http://x").searchParams;
     const status = ["pending", "approved", "spam"].includes(q.get("s")) ? q.get("s") : "all", term = String(q.get("q") || "").trim().slice(0, 80), page = Math.max(1, clampInt(q.get("p"), 1, 10_000, 1)), per = 30;
@@ -558,9 +566,9 @@ async function handleComments(req, res, id, action) {
       args.push(like, like, like, like);
     }
     const w = where.length ? "WHERE " + where.join(" AND ") : "";
-    const total = db.prepare("SELECT COUNT(*) n FROM comments " + w).get(...args).n;
-    const rows = db.prepare("SELECT * FROM comments " + w + " ORDER BY (status = 'pending') DESC, created_at DESC LIMIT ? OFFSET ?").all(...args, per, (page - 1) * per);
-    const counts = Object.fromEntries(db.prepare("SELECT status, COUNT(*) n FROM comments GROUP BY status").all().map((r) => [r.status, r.n]));
+    const total = (await db.prepare("SELECT COUNT(*) n FROM comments " + w).get(...args)).n;
+    const rows = await db.prepare("SELECT * FROM comments " + w + " ORDER BY (status = 'pending') DESC, created_at DESC LIMIT ? OFFSET ?").all(...args, per, (page - 1) * per);
+    const counts = Object.fromEntries((await db.prepare("SELECT status, COUNT(*) n FROM comments GROUP BY status").all()).map((r) => [r.status, r.n]));
     return send(res, 200, V.commentsPage({ ...ctx, msg: msgOf(req) }, rows, { status, term, page, pages: Math.max(1, Math.ceil(total / per)), total, counts }));
   }
   if (id === "bulk") {
@@ -568,52 +576,52 @@ async function handleComments(req, res, id, action) {
     if (!csrfOk(req, s, Object.fromEntries(p))) return badCsrf(res, "/admin/comments");
     const ids = [...new Set(p.getAll("ids").map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 100), act = p.get("act");
     if (act === "purge") {
-      const n = db.prepare("DELETE FROM comments WHERE status = 'spam'").run().changes;
-      audit(s.user.id, "comment_spam_purged", req, String(n));
+      const n = (await db.prepare("DELETE FROM comments WHERE status = 'spam'").run()).changes;
+      await audit(s.user.id, "comment_spam_purged", req, String(n));
       return redirect(res, "/admin/comments?s=spam&m=deleted");
     }
     if (!ids.length || !["approve", "delete", "spam"].includes(act)) return redirect(res, "/admin/comments");
     let touched = 0;
     for (const cid of ids) {
-      const c = db.prepare("SELECT * FROM comments WHERE id = ?").get(cid);
+      const c = await db.prepare("SELECT * FROM comments WHERE id = ?").get(cid);
       if (!c) continue;
       if (act === "approve") {
         if (c.status === "approved") continue;
-        db.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(cid); touched++;
+        await db.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(cid); touched++;
         if (c.status === "pending") notifyApproved(c);
-        if (c.parent_id) { const par = db.prepare("SELECT * FROM comments WHERE id = ?").get(c.parent_id); if (par) notifyReply(par, c); }
+        if (c.parent_id) { const par = await db.prepare("SELECT * FROM comments WHERE id = ?").get(c.parent_id); if (par) notifyReply(par, c); }
       } else if (act === "spam") {
-        setTree(cid, "spam");
+        await setTree(cid, "spam");
         if (c.status === "approved") touched++;
-      } else { delTree(cid); touched++; }
+      } else { await delTree(cid); touched++; }
     }
-    audit(s.user.id, "comment_bulk_" + act, req, ids.join(","));
+    await audit(s.user.id, "comment_bulk_" + act, req, ids.join(","));
     if (touched) await rebuild();
     return redirect(res, "/admin/comments?m=" + (act === "delete" ? "deleted" : "approved"));
   }
   const f = await form(req, 6_000);
   if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/comments");
-  const c = db.prepare("SELECT * FROM comments WHERE id = ?").get(Number(id));
+  const c = await db.prepare("SELECT * FROM comments WHERE id = ?").get(Number(id));
   if (!c) return redirect(res, "/admin/comments");
   if (action === "reply") {
     const body = String(f.body || "").replace(/\r\n/g, "\n").trim();
     if (body.length < 2 || body.length > 2000) return redirect(res, "/admin/comments");
-    const root = parentFor(c);
-    db.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(c.id);
-    const { lastInsertRowid } = db.prepare("INSERT INTO comments (slug, name, body, status, created_at, parent_id, is_author) VALUES (?, ?, ?, 'approved', ?, ?, 1)").run(c.slug, s.user.name || "Auteur", body, now(), root);
+    const root = await parentFor(c);
+    await db.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(c.id);
+    const { lastInsertRowid } = await db.prepare("INSERT INTO comments (slug, name, body, status, created_at, parent_id, is_author) VALUES (?, ?, ?, 'approved', ?, ?, 1)").run(c.slug, s.user.name || "Auteur", body, now(), root);
     notifyReply(c, { id: Number(lastInsertRowid), name: s.user.name || "Auteur", body, email: null });
   } else if (action === "spam") {
-    setTree(c.id, "spam");
+    await setTree(c.id, "spam");
   } else if (action === "edit") {
     const body = String(f.body || "").replace(/\r\n/g, "\n").trim(), name = String(f.name || "").replace(/\s+/g, " ").trim();
     if (body.length < 2 || body.length > 2000 || !name || name.length > 60) return redirect(res, "/admin/comments");
-    db.prepare("UPDATE comments SET body = ?, name = ? WHERE id = ?").run(body, name, c.id);
+    await db.prepare("UPDATE comments SET body = ?, name = ? WHERE id = ?").run(body, name, c.id);
   } else if (action === "approve") {
-    db.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(c.id);
+    await db.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(c.id);
     if (c.status === "pending") notifyApproved(c);
-    if (c.parent_id && c.status === "pending") { const parent = db.prepare("SELECT * FROM comments WHERE id = ?").get(c.parent_id); if (parent) notifyReply(parent, c); }
-  } else delTree(c.id);
-  audit(s.user.id, "comment_" + action, req, String(c.id));
+    if (c.parent_id && c.status === "pending") { const parent = await db.prepare("SELECT * FROM comments WHERE id = ?").get(c.parent_id); if (parent) notifyReply(parent, c); }
+  } else await delTree(c.id);
+  await audit(s.user.id, "comment_" + action, req, String(c.id));
   if ((action !== "delete" && action !== "spam") || c.status === "approved") await rebuild();
   redirect(res, "/admin/comments?m=" + (action === "delete" ? "deleted" : action === "edit" ? "saved" : "approved"));
 }
@@ -628,27 +636,36 @@ async function handleModerate(req, res, url) {
   const id = Number(f.c), act = String(f.a || ""), t = String(f.t || "");
   const bad = () => send(res, 400, V.simplePage("Lien invalide", "Ce lien de modération est invalide ou expiré.", ["/", "Retour"]));
   if (!Number.isInteger(id) || !["approve", "spam", "delete"].includes(act) || !A.safeEqual(modToken(id, act), t)) return bad();
-  const c = db.prepare("SELECT * FROM comments WHERE id = ?").get(id);
+  const c = await db.prepare("SELECT * FROM comments WHERE id = ?").get(id);
   if (!c) return send(res, 200, V.simplePage("Déjà traité", "Ce commentaire n'existe plus.", ["/", "Retour"]));
   if (req.method !== "POST") return send(res, 200, V.moderatePage({ id, act, token: t, name: c.name, body: c.body, slug: c.slug }));
   if (act === "approve") {
-    db.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(id);
+    await db.prepare("UPDATE comments SET status = 'approved' WHERE id = ?").run(id);
     if (c.status === "pending") notifyApproved(c);
-    if (c.parent_id && c.status === "pending") { const par = db.prepare("SELECT * FROM comments WHERE id = ?").get(c.parent_id); if (par) notifyReply(par, c); }
-  } else if (act === "spam") setTree(id, "spam");
-  else delTree(id);
-  db.prepare("INSERT INTO audit (user_id, event, ip, detail, ts) VALUES (NULL, ?, ?, ?, ?)").run(`comment_${act}_mail`, ip, String(id), now());
+    if (c.parent_id && c.status === "pending") { const par = await db.prepare("SELECT * FROM comments WHERE id = ?").get(c.parent_id); if (par) notifyReply(par, c); }
+  } else if (act === "spam") await setTree(id, "spam");
+  else await delTree(id);
+  await db.prepare("INSERT INTO audit (user_id, event, ip, detail, ts) VALUES (NULL, ?, ?, ?, ?)").run(`comment_${act}_mail`, ip, String(id), now());
   if (act === "approve" || c.status === "approved") await rebuild();
   return send(res, 200, V.simplePage("Fait", act === "approve" ? "Commentaire approuvé et publié." : act === "spam" ? "Commentaire marqué comme spam." : "Commentaire supprimé.", ["/", "Retour"]));
 }
 
 // Fils de discussion : 4 niveaux au maximum
 const MAX_DEPTH = 3;
-const depthOf = (id) => { let d = 0, cur = db.prepare("SELECT parent_id FROM comments WHERE id = ?").get(id); while (cur?.parent_id && d < 20) { d++; cur = db.prepare("SELECT parent_id FROM comments WHERE id = ?").get(cur.parent_id); } return d; };
-const parentFor = (target) => (depthOf(target.id) >= MAX_DEPTH ? target.parent_id : target.id);
-const TREE = "WITH RECURSIVE t(id) AS (SELECT ? UNION ALL SELECT c.id FROM comments c JOIN t ON c.parent_id = t.id) SELECT id FROM t";
-const delTree = (id) => db.prepare("DELETE FROM comments WHERE id IN (" + TREE + ")").run(id);
-const setTree = (id, status) => db.prepare("UPDATE comments SET status = ? WHERE id IN (" + TREE + ")").run(status, id);
+const depthOf = async (id) => { let d = 0, cur = await db.prepare("SELECT parent_id FROM comments WHERE id = ?").get(id); while (cur?.parent_id && d < 20) { d++; cur = await db.prepare("SELECT parent_id FROM comments WHERE id = ?").get(cur.parent_id); } return d; };
+const parentFor = async (target) => ((await depthOf(target.id)) >= MAX_DEPTH ? target.parent_id : target.id);
+// Un commentaire et toutes ses réponses. Parcours niveau par niveau (la profondeur est plafonnée) : portable sur SQLite, PostgreSQL et MySQL.
+const treeIds = async (id) => {
+  const ids = [Number(id)]; let level = [Number(id)];
+  for (let d = 0; level.length && d < 50; d++) {
+    const kids = (await db.prepare(`SELECT id FROM comments WHERE parent_id IN (${level.map(() => "?").join(",")})`).all(...level)).map((r) => Number(r.id)).filter((k) => !ids.includes(k));
+    ids.push(...kids); level = kids;
+  }
+  return ids;
+};
+const inList = (ids) => ids.map(() => "?").join(",");
+const delTree = async (id) => { const ids = await treeIds(id); return db.prepare(`DELETE FROM comments WHERE id IN (${inList(ids)})`).run(...ids); };
+const setTree = async (id, status) => { const ids = await treeIds(id); return db.prepare(`UPDATE comments SET status = ? WHERE id IN (${inList(ids)})`).run(status, ...ids); };
 
 // Relance : le lecteur est prévenu quand son commentaire est publié (si e-mail + case « me prévenir » cochée)
 function notifyApproved(c) {
@@ -685,8 +702,8 @@ async function handlePublicComment(req, res) {
   if ((body.match(/https?:\/\//gi) || []).length > 2) return done("Merci", "Commentaire reçu, il sera modéré.", slug);
   const lower = `${name} ${body}`.toLowerCase();
   if ((site.comments?.banned || []).some((w) => lower.includes(w))) return done("Merci", "Commentaire reçu, il sera modéré.", slug);
-  if (db.prepare("SELECT 1 FROM comments WHERE slug = ? AND body = ?").get(slug, body)) return done("Merci", "Commentaire déjà reçu.", slug);
-  if (db.prepare("SELECT 1 FROM comments WHERE body = ? AND created_at > ?").get(body, now() - 86400)) return done("Merci", "Commentaire déjà reçu.", slug); // même texte déjà posté ailleurs : spam en série
+  if ((await db.prepare("SELECT 1 FROM comments WHERE slug = ? AND body = ?").get(slug, body))) return done("Merci", "Commentaire déjà reçu.", slug);
+  if ((await db.prepare("SELECT 1 FROM comments WHERE body = ? AND created_at > ?").get(body, now() - 86400))) return done("Merci", "Commentaire déjà reçu.", slug); // même texte déjà posté ailleurs : spam en série
   // Seul un commentaire bien formé arrive ici : reCAPTCHA, puis quota global (il ne compte que les envois valides, un robot ne peut donc pas l'épuiser)
   if (site.recaptcha?.enabled && !(await recaptchaOk(String(f["g-recaptcha-response"] || ""), site.recaptcha.minScore ?? 0.5)))
     return send(res, 400, V.simplePage("Vérification anti-spam échouée", "Le contrôle reCAPTCHA n'a pas abouti. Rechargez la page et réessayez.", [`/${slug}/#comments`, "Retour"]));
@@ -694,16 +711,16 @@ async function handlePublicComment(req, res) {
 
   let parent = null;
   if (f.parent) {
-    const p = db.prepare("SELECT id, parent_id FROM comments WHERE id = ? AND slug = ? AND status = 'approved'").get(Number(f.parent), slug);
-    if (p) parent = parentFor(p); // jusqu'à 4 niveaux (profondeur 0 à 3), au-delà la réponse est rattachée au niveau 3
+    const p = await db.prepare("SELECT id, parent_id FROM comments WHERE id = ? AND slug = ? AND status = 'approved'").get(Number(f.parent), slug);
+    if (p) parent = await parentFor(p); // jusqu'à 4 niveaux (profondeur 0 à 3), au-delà la réponse est rattachée au niveau 3
   }
   // Lecteur déjà approuvé (même e-mail) : publication directe si l'option est activée
-  const rule = email ? db.prepare("SELECT rule FROM reader_rules WHERE email = ?").get(email.toLowerCase())?.rule : null;
-  const trusted = rule === "trusted" || Boolean(site.comments?.autoApprove && email && rule !== "blocked" && db.prepare("SELECT 1 FROM comments WHERE lower(email) = ? AND status = 'approved' AND is_author = 0").get(email.toLowerCase()));
-  const { lastInsertRowid } = db.prepare("INSERT INTO comments (slug, name, email, body, created_at, ip_hash, parent_id, notify, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(slug, name, email || null, body, now(), A.hmacId(ip), parent, f.notify === "1" && email ? 1 : 0, trusted ? "approved" : rule === "blocked" ? "spam" : "pending");
+  const rule = email ? (await db.prepare("SELECT rule FROM reader_rules WHERE email = ?").get(email.toLowerCase()))?.rule : null;
+  const trusted = rule === "trusted" || Boolean(site.comments?.autoApprove && email && rule !== "blocked" && (await db.prepare("SELECT 1 FROM comments WHERE lower(email) = ? AND status = 'approved' AND is_author = 0").get(email.toLowerCase())));
+  const { lastInsertRowid } = await db.prepare("INSERT INTO comments (slug, name, email, body, created_at, ip_hash, parent_id, notify, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(slug, name, email || null, body, now(), A.hmacId(ip), parent, f.notify === "1" && email ? 1 : 0, trusted ? "approved" : rule === "blocked" ? "spam" : "pending");
   if (rule !== "blocked") sendMail({ to: NOTIFY, ...T.commentMail({ postTitle: post.title, postUrl: `${SITE_URL}/${slug}/`, name, body, moderateUrl: `${SITE_URL}/admin/comments`, ...modLinks(Number(lastInsertRowid)) }) });
   if (trusted) {
-    if (parent) { const p = db.prepare("SELECT * FROM comments WHERE id = ?").get(parent); if (p) notifyReply(p, { id: Number(lastInsertRowid), name, body, email }); }
+    if (parent) { const p = await db.prepare("SELECT * FROM comments WHERE id = ?").get(parent); if (p) notifyReply(p, { id: Number(lastInsertRowid), name, body, email }); }
     await rebuild();
     return done("Merci", "Votre commentaire a été publié.", slug);
   }
@@ -712,8 +729,8 @@ async function handlePublicComment(req, res) {
 
 // ---------- Médias ----------
 async function handleMedia(req, res, sub, name) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: "media" };
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: "media" };
   if (sub === "file") {
     if (!MEDIA_RE.test(name || "") || !existsSync(join(MEDIA_DIR, name))) return text(res, 404, "Introuvable");
     res.writeHead(200, { ...head(), "content-type": IMG[extname(name).slice(1)], "cache-control": "private, max-age=300" });
@@ -742,7 +759,7 @@ async function handleMedia(req, res, sub, name) {
     for (const n of names) { if ((usage.get(n) || []).length) stripRefs(n); deleteMedia(n); }
     const gone = new Set(names);
     writeJson("albums.json", getAlbums().map((a) => ({ ...a, images: (a.images || []).filter((n) => !gone.has(n)) })).filter((a) => a.images.length));
-    audit(s.user.id, "media_bulk_deleted", req, String(names.length));
+    await audit(s.user.id, "media_bulk_deleted", req, String(names.length));
     await rebuild();
     return json(res, 200, { deleted: names.length });
   }
@@ -750,7 +767,7 @@ async function handleMedia(req, res, sub, name) {
     if (!csrfOk(req, s, await form(req, 1_000))) return badCsrf(res, "/admin/media");
     if (s.user.role !== "admin") return text(res, 403, "Réservé aux administrateurs");
     const n = await regenerateVariants();
-    audit(s.user.id, "media_regenerated", req, String(n));
+    await audit(s.user.id, "media_regenerated", req, String(n));
     await rebuild();
     return redirect(res, "/admin/media?m=regenerated");
   }
@@ -758,7 +775,7 @@ async function handleMedia(req, res, sub, name) {
     if (!csrfOk(req, s, await form(req, 1_000))) return badCsrf(res, "/admin/media");
     const usage = mediaUsage(); let n = 0;
     for (const m of listMedia()) if (!(usage.get(m.name) || []).length) { deleteMedia(m.name); n++; }
-    audit(s.user.id, "media_purged_unused", req, String(n));
+    await audit(s.user.id, "media_purged_unused", req, String(n));
     if (n) await rebuild();
     return redirect(res, "/admin/media?m=purged");
   }
@@ -783,7 +800,7 @@ async function handleMedia(req, res, sub, name) {
       } catch (e) { failed.push(`${new URL(url).hostname} : ${String(e.message).slice(0, 80)}`); }
     }
     out = out.replace(LINE_IMG, (all, u) => (done.has(u) ? `![](${done.get(u)})` : all));
-    audit(s.user.id, "media_localized", req, `${ok}/${urls.length}`);
+    await audit(s.user.id, "media_localized", req, `${ok}/${urls.length}`);
     if (ok) await rebuild();
     return json(res, 200, { body: out, ok, total: urls.length, failed });
   }
@@ -797,7 +814,7 @@ async function handleMedia(req, res, sub, name) {
     let out;
     try { out = await processUpload(buf, kind, base); }
     catch (e) { console.error("[media]", e.message); return text(res, 400, "Image illisible ou trop grande (40 mégapixels max)."); }
-    audit(s.user.id, "media_uploaded", req, `${out.name} ${out.w}x${out.h}`);
+    await audit(s.user.id, "media_uploaded", req, `${out.name} ${out.w}x${out.h}`);
     await rebuild(); // l'image est servie par le site public : on republie pour qu'elle soit visible dans l'aperçu
     return json(res, 200, out);
   }
@@ -805,7 +822,7 @@ async function handleMedia(req, res, sub, name) {
     const f = await form(req, 2_000);
     if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/media");
     if (!MEDIA_RE.test(name || "") || !existsSync(join(MEDIA_DIR, name))) return redirect(res, "/admin/media");
-    if (sub === "alt") { setAlt(name, f.alt || ""); audit(s.user.id, "media_alt", req, name); await rebuild(); return redirect(res, "/admin/media?m=alt"); }
+    if (sub === "alt") { setAlt(name, f.alt || ""); await audit(s.user.id, "media_alt", req, name); await rebuild(); return redirect(res, "/admin/media?m=alt"); }
     // Image utilisée : on la retire aussi des articles, pages, albums, réglages et widgets (pas d'image cassée)
     const used = mediaUsage().get(name) || [];
     if (used.length) stripRefs(name);
@@ -813,7 +830,7 @@ async function handleMedia(req, res, sub, name) {
     // retire l'image des albums
     const albums = getAlbums().map((a) => ({ ...a, images: (a.images || []).filter((n) => n !== name) })).filter((a) => a.images.length);
     writeJson("albums.json", albums);
-    audit(s.user.id, "media_deleted", req, name + (used.length ? " (retirée de " + used.map((r) => r.kind + ":" + r.slug).join(", ") + ")" : ""));
+    await audit(s.user.id, "media_deleted", req, name + (used.length ? " (retirée de " + used.map((r) => r.kind + ":" + r.slug).join(", ") + ")" : ""));
     await rebuild();
     return redirect(res, "/admin/media?m=deleted");
   }
@@ -822,8 +839,8 @@ async function handleMedia(req, res, sub, name) {
 
 // ---------- Albums ----------
 async function handleAlbums(req, res, slug, action) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: "albums" };
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: "albums" };
   const albums = getAlbums();
   const media = listMedia();
   if (req.method === "GET") {
@@ -836,7 +853,7 @@ async function handleAlbums(req, res, slug, action) {
   if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/albums");
   if (action === "delete") {
     writeJson("albums.json", albums.filter((a) => a.slug !== slug));
-    audit(s.user.id, "album_deleted", req, slug); await rebuild();
+    await audit(s.user.id, "album_deleted", req, slug); await rebuild();
     return redirect(res, "/admin/albums?m=deleted");
   }
   if (slug === "save") {
@@ -852,7 +869,7 @@ async function handleAlbums(req, res, slug, action) {
       if (!images.length) throw new Error("Ajoutez au moins une image à l'album.");
       if (f.isNew === "1" && albums.some((x) => x.slug === a.slug)) throw new Error("Cet album existe déjà.");
       writeJson("albums.json", f.isNew === "1" ? [...albums, a] : albums.map((x) => (x.slug === a.slug ? a : x)));
-      audit(s.user.id, "album_saved", req, a.slug); await rebuild();
+      await audit(s.user.id, "album_saved", req, a.slug); await rebuild();
       return redirect(res, `/admin/albums/${a.slug}?m=saved`);
     } catch (e) {
       return send(res, 400, V.albumEditPage(ctx, a, f.isNew === "1", media, e.message));
@@ -870,42 +887,43 @@ const sendIssue = (post, email) => sendMail({
 });
 let sending = false, confirming = false;
 // Destinataires : abonnés confirmés dont les sujets choisis (vide = tous) recoupent les tags de l'article, sauf envoi « à tous »
-const audience = (post, everyone = false) => {
+const audience = async (post, everyone = false) => {
   const ts = new Set(post.tags.map((t) => slugify(t)).filter(Boolean));
-  return db.prepare("SELECT email, interests FROM subscribers WHERE status = 'active'").all().filter((r) => everyone || !r.interests || r.interests.split(",").some((i) => ts.has(i))).map((r) => r.email);
+  return (await db.prepare("SELECT email, interests FROM subscribers WHERE status = 'active'").all()).filter((r) => everyone || !r.interests || r.interests.split(",").some((i) => ts.has(i))).map((r) => r.email);
 };
 async function runIssue(post, emails) {
   sending = true;
   let ok = 0;
   try { for (const e of emails) { if (await sendIssue(post, e)) ok++; await sleep(1500); } }
-  finally { db.prepare("UPDATE newsletters SET sent_count = ?, status = 'sent' WHERE slug = ?").run(ok, post.slug); sending = false; }
+  finally { await db.prepare("UPDATE newsletters SET sent_count = ?, status = 'sent' WHERE slug = ?").run(ok, post.slug); sending = false; }
 }
 // Envois programmés : vérifiés chaque minute
-function startDueIssue() {
+async function startDueIssue() {
   if (sending) return;
-  const due = db.prepare("SELECT slug, everyone FROM newsletters WHERE status = 'scheduled' AND scheduled_at <= ? ORDER BY scheduled_at LIMIT 1").get(now());
+  const due = await db.prepare("SELECT slug, everyone FROM newsletters WHERE status = 'scheduled' AND scheduled_at <= ? ORDER BY scheduled_at LIMIT 1").get(now());
   if (!due) return;
   const post = readItem("post", due.slug);
-  if (!post || post.draft || post.scheduled) { db.prepare("DELETE FROM newsletters WHERE slug = ?").run(due.slug); return; } // article retiré : envoi annulé
-  const emails = audience(post, Boolean(due.everyone));
-  db.prepare("UPDATE newsletters SET status = 'sending', sent_at = ? WHERE slug = ?").run(now(), due.slug);
+  if (!post || post.draft || post.scheduled) { await db.prepare("DELETE FROM newsletters WHERE slug = ?").run(due.slug); return; } // article retiré : envoi annulé
+  const emails = await audience(post, Boolean(due.everyone));
+  // Prise de possession atomique : si un autre passage a déjà pris cet envoi, on s'arrête (aucun double envoi).
+  if (!(await db.prepare("UPDATE newsletters SET status = 'sending', sent_at = ? WHERE slug = ? AND status = 'scheduled'").run(now(), due.slug)).changes) return;
   runIssue(post, emails).catch((e) => console.error("[newsletter]", e.message));
 }
 
 // Newsletter automatique : article publié, option cochée, inchangé depuis 10 minutes, jamais envoyé, publié il y a moins de 3 jours
 const SYSTEM_REQ = { socket: { remoteAddress: "système" }, headers: {} };
-function autoNewsletter() {
+async function autoNewsletter() {
   if (sending) return;
   try {
     const today = todayParis(), floor = new Date(Date.now() - 3 * 86400_000).toISOString().slice(0, 10);
     for (const p of listItems("post")) {
       if (!p.autonews || p.draft || p.scheduled || p.date > today || p.date < floor) continue;
-      if (db.prepare("SELECT 1 FROM newsletters WHERE slug = ?").get(p.slug)) continue;
+      if ((await db.prepare("SELECT 1 FROM newsletters WHERE slug = ?").get(p.slug))) continue;
       let calm = false; try { calm = Date.now() - statSync(join(ROOT, "posts", `${p.slug}.md`)).mtimeMs > 600_000; } catch { /* fichier absent */ }
       if (!calm) continue;
-      const post = readItem("post", p.slug), emails = audience(post, false);
-      db.prepare("INSERT INTO newsletters (slug, sent_at, sent_count, status, everyone) VALUES (?, ?, 0, 'sending', 0)").run(p.slug, now());
-      audit(null, "newsletter_auto", SYSTEM_REQ, `${p.slug} : ${emails.length} destinataire(s)`);
+      const post = readItem("post", p.slug), emails = await audience(post, false);
+      if (!(await db.prepare("INSERT OR IGNORE INTO newsletters (slug, sent_at, sent_count, status, everyone) VALUES (?, ?, 0, 'sending', 0)").run(p.slug, now())).changes) continue;   // déjà pris par un autre passage
+      await audit(null, "newsletter_auto", SYSTEM_REQ, `${p.slug} : ${emails.length} destinataire(s)`);
       runIssue(post, emails).catch((e) => console.error("[newsletter auto]", e.message));
       return; // un seul envoi à la fois
     }
@@ -915,7 +933,7 @@ function autoNewsletter() {
 // Rappel de partage : à la publication d'un article, un e-mail vous envoie les textes prêts à coller (rien n'est publié automatiquement sur les réseaux).
 // Au tout premier passage, les articles déjà publiés sont simplement mémorisés.
 const socialFile = join(DATA, "social-notified.json");
-function autoSocial() {
+async function autoSocial() {
   try {
     const first = !existsSync(socialFile);
     const done = new Set(first ? [] : JSON.parse(readFileSync(socialFile, "utf8")));
@@ -931,7 +949,7 @@ function autoSocial() {
       const url = `${SITE_URL}/${p.slug}/`, tags = p.tags.map((t) => t.replace(/[^\p{L}\p{N}]/gu, "")).filter(Boolean).slice(0, 4).map((t) => "#" + t).join(" ");
       const short = `${p.title.slice(0, 150)} ${url}${tags ? " " + tags : ""}`.slice(0, 280), long = [p.title, (p.description || p.excerpt || "").slice(0, 300), url, tags].filter(Boolean).join("\n\n");
       sendMail({ to: NOTIFY, subject: `Publié : ${p.title.slice(0, 70)} — textes à partager`, ...T.renderMail({ preheader: "Textes prêts à coller pour LinkedIn, Mastodon, X…", title: "Article publié", paragraphs: [`« ${p.title} » est en ligne : ${url}`, "Texte court (Mastodon, X) :", short, "Texte long (LinkedIn, Facebook) :", long], button: { label: "Ouvrir l'article", url }, footer: "Rappel automatique à chaque publication. Les mêmes textes sont dans l'éditeur, panneau « Partage sur les réseaux »." }) }).catch(() => {});
-      audit(null, "social_reminder", SYSTEM_REQ, p.slug);
+      await audit(null, "social_reminder", SYSTEM_REQ, p.slug);
     }
     if (changed) writeFileSync(socialFile, JSON.stringify([...done]));
   } catch (e) { console.error("[partage]", e.message); }
@@ -1026,8 +1044,8 @@ async function mailHealth() {
   return healthCache.v;
 }
 async function handleEmails(req, res, path, method) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: "emails", msg: msgOf(req) };
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: "emails", msg: msgOf(req) };
   const frameCsp = { "content-security-policy": `${csp()}; frame-src 'self'` };
   const cfg = () => { const c = readJsonFile("emails.json"); return { brand: c.brand || {}, templates: c.templates || {} }; };
   if (path === "/admin/emails") return method === "GET" ? send(res, 200, V.emailsPage(ctx, await mailHealth(), cfg()), frameCsp) : send(res, 405, "");
@@ -1040,7 +1058,7 @@ async function handleEmails(req, res, path, method) {
       if (!HEXCOLOR.test(String(f.head || "")) || !HEXCOLOR.test(String(f.btn || ""))) return redirect(res, "/admin/emails?m=badcolor");
       c.brand = { head: f.head.toLowerCase(), btn: f.btn.toLowerCase() };
     }
-    writeJson("emails.json", c); audit(s.user.id, "email_brand", req, f.reset === "1" ? "reset" : "saved");
+    writeJson("emails.json", c); await audit(s.user.id, "email_brand", req, f.reset === "1" ? "reset" : "saved");
     return redirect(res, "/admin/emails?m=emailsaved");
   }
   const m = path.match(/^\/admin\/emails\/(\w+)(?:\/(edit|save|reset|test))?$/);
@@ -1058,12 +1076,12 @@ async function handleEmails(req, res, path, method) {
     if (t.length >= 10) return redirect(res, "/admin/emails?m=ratelimit");
     mailTests.set(s.user.id, [...t, Date.now()]);
     const ok = await sendMail({ to: s.user.email, ...T.SAMPLES[key]() });
-    audit(s.user.id, "email_test", req, `${key} ${ok ? "ok" : "échec"}`);
+    await audit(s.user.id, "email_test", req, `${key} ${ok ? "ok" : "échec"}`);
     return redirect(res, `/admin/emails?m=${ok ? "test" : "testfail"}`);
   }
   const c = cfg();
   if (act === "reset") {
-    delete c.templates[key]; writeJson("emails.json", c); audit(s.user.id, "email_template_reset", req, key);
+    delete c.templates[key]; writeJson("emails.json", c); await audit(s.user.id, "email_template_reset", req, key);
     return redirect(res, `/admin/emails/${key}/edit?m=emailreset`);
   }
   const allowed = new Set(["site", ...sp.vars]), mine = {};
@@ -1075,7 +1093,7 @@ async function handleEmails(req, res, path, method) {
     mine[name] = v;
   }
   if (Object.keys(mine).length) c.templates[key] = mine; else delete c.templates[key];
-  writeJson("emails.json", c); audit(s.user.id, "email_template_saved", req, `${key} (${Object.keys(mine).length} champ(s))`);
+  writeJson("emails.json", c); await audit(s.user.id, "email_template_saved", req, `${key} (${Object.keys(mine).length} champ(s))`);
   return redirect(res, `/admin/emails/${key}/edit?m=emailsaved`);
 }
 
@@ -1103,14 +1121,24 @@ const certExpiry = () => new Promise((resolve) => {
   sock.on("error", () => resolve(null)); sock.on("timeout", () => { sock.destroy(); resolve(null); });
 });
 async function handleDashboard(req, res) {
-  const s = gate(req, res); if (!s) return;
+  const s = await gate(req, res); if (!s) return;
   const items = listItems("post", { drafts: true }), pages = listItems("page", { drafts: true });
-  const cnt = (sql, ...a) => db.prepare(sql).get(...a).n;
+  const helpfulOn = getSite().features?.helpful;
+  // Requêtes indépendantes lancées ensemble (utile surtout avec une base distante : un seul aller-retour d'attente) ; les comptages sont regroupés.
+  const [cRows, sRows, iss, recent, hAgg, hRecent, ctx0] = await Promise.all([
+    db.prepare("SELECT status, COUNT(*) n FROM comments GROUP BY status").all(),
+    db.prepare("SELECT status, COUNT(*) n FROM subscribers GROUP BY status").all(),
+    db.prepare("SELECT slug, sent_at, sent_count FROM newsletters WHERE status = 'sent' ORDER BY sent_at DESC LIMIT 1").get(),
+    db.prepare("SELECT name, slug, body, status FROM comments ORDER BY created_at DESC LIMIT 5").all(),
+    helpfulOn ? db.prepare("SELECT SUM(CASE WHEN vote = 1 THEN 1 ELSE 0 END) yes, SUM(CASE WHEN vote = 0 THEN 1 ELSE 0 END) no FROM helpful").get() : null,
+    helpfulOn ? db.prepare("SELECT slug, vote, comment FROM helpful ORDER BY created_at DESC LIMIT 6").all() : null,
+    ctxOf(s),
+  ]);
+  const by = (rows) => Object.fromEntries(rows.map((r) => [r.status, r.n]));
   const posts = { published: items.filter((p) => !p.draft && !p.scheduled).length, drafts: items.filter((p) => p.draft).length, scheduled: items.filter((p) => !p.draft && p.scheduled).length };
   const next = items.filter((p) => !p.draft && p.scheduled).sort((a, b) => `${a.date} ${a.time || "00:00"}`.localeCompare(`${b.date} ${b.time || "00:00"}`))[0] || null;
-  const comments = { pending: cnt("SELECT COUNT(*) n FROM comments WHERE status = 'pending'"), spam: cnt("SELECT COUNT(*) n FROM comments WHERE status = 'spam'") };
-  const subs = { active: cnt("SELECT COUNT(*) n FROM subscribers WHERE status = 'active'"), pending: cnt("SELECT COUNT(*) n FROM subscribers WHERE status = 'pending'") };
-  const iss = db.prepare("SELECT slug, sent_at, sent_count FROM newsletters WHERE status = 'sent' ORDER BY sent_at DESC LIMIT 1").get();
+  const comments = { pending: by(cRows).pending || 0, spam: by(cRows).spam || 0 };
+  const subs = { active: by(sRows).active || 0, pending: by(sRows).pending || 0 };
   const lastIssue = iss ? { title: readItem("post", iss.slug)?.title || iss.slug, when: new Date(iss.sent_at * 1000).toLocaleDateString("fr-FR"), count: iss.sent_count } : null;
   const st = readData("stats.json"), days = st?.days ? Object.keys(st.days).sort().slice(-7) : [];
   const alerts = [], add = (level, text, href) => alerts.push({ level, text, href });
@@ -1125,9 +1153,8 @@ async function handleDashboard(req, res) {
   const lint = readData("lint.json"), errs = (lint?.issues || []).filter((i) => i.level === "error").length;
   if (errs) add("warn", `${errs} erreur${errs > 1 ? "s" : ""} de qualité dans les contenus`, "/admin/quality");
   if (subs.pending && canArea(s.user, "newsletter")) add("warn", `${subs.pending} inscription${subs.pending > 1 ? "s" : ""} en attente de confirmation`, "/admin/newsletter?s=pending");
-  const recent = db.prepare("SELECT name, slug, body, status FROM comments ORDER BY created_at DESC LIMIT 5").all();
-  const helpful = getSite().features?.helpful ? { yes: db.prepare("SELECT COUNT(*) n FROM helpful WHERE vote = 1").get().n, no: db.prepare("SELECT COUNT(*) n FROM helpful WHERE vote = 0").get().n, recent: db.prepare("SELECT slug, vote, comment FROM helpful ORDER BY created_at DESC LIMIT 6").all() } : null;
-  return send(res, 200, V.dashboardPage({ ...ctxOf(s), msg: msgOf(req) }, { posts, comments, subs, next, lastIssue, alerts, recent, helpful, media: listMedia().length,
+  const helpful = helpfulOn ? { yes: hAgg.yes || 0, no: hAgg.no || 0, recent: hRecent } : null;
+  return send(res, 200, V.dashboardPage({ ...ctx0, msg: msgOf(req) }, { posts, comments, subs, next, lastIssue, alerts, recent, helpful, media: listMedia().length,
     views7: days.map((d) => st.days[d].views || 0), draftList: [...items, ...pages].filter((p) => p.draft).slice(0, 6) }));
 }
 // Copies de sauvegarde hors du serveur : « bad » si une destination active a échoué ou n'a rien reçu depuis trop longtemps ; « warn » s'il n'y en a aucune
@@ -1140,8 +1167,17 @@ const remoteBackupState = () => {
   if (never.length) return { level: "warn", label: "Copie hors du serveur", detail: `${never.map((t) => t.name).join(", ")} : pas encore d'envoi (le premier a lieu à la prochaine sauvegarde).` };
   return { level: "ok", label: "Copie hors du serveur", detail: `${act.length} destination(s) à jour : ${act.map((t) => t.name).join(", ")}.` };
 };
+// Taille de la base : fichier SQLite, ou requête au serveur PostgreSQL / MySQL (« — » si le compte n'a pas le droit de la lire).
+async function dbSize() {
+  try {
+    if (db.dialect === "sqlite") return fmtBytes(statSync(join(DATA, "blog.db")).size);
+    const r = db.dialect === "postgres" ? await db.get("SELECT pg_database_size(current_database()) AS n")
+      : await db.get("SELECT COALESCE(SUM(data_length + index_length), 0) AS n FROM information_schema.tables WHERE table_schema = DATABASE()");
+    return fmtBytes(Number(r.n));
+  } catch { return "—"; }
+}
 async function handleSystem(req, res) {
-  const s = gate(req, res); if (!s) return;
+  const s = await gate(req, res); if (!s) return;
   const checks = [], add = (level, label, detail) => checks.push({ level, label, detail });
   const bk = backupFiles(), last = bk[0];
   add(!last ? "bad" : Date.now() - last.mtime > 36 * 3600_000 ? "bad" : "ok", "Sauvegarde quotidienne", last ? `Dernière sauvegarde : ${new Date(last.mtime).toLocaleString("fr-FR")}.` : "Aucune sauvegarde trouvée dans data/backups.");
@@ -1155,15 +1191,15 @@ async function handleSystem(req, res) {
     add(!lc ? "warn" : lc.broken.length ? "warn" : "ok", "Liens externes", !lc ? "Premier contrôle automatique prévu dans les prochaines heures (ensuite chaque semaine)." : lc.broken.length ? `${lc.broken.length} lien(s) cassé(s) sur ${lc.total} : ${lc.broken.slice(0, 4).map((b) => `${b.url} (${b.why})`).join(" ; ")}` : `${lc.total} liens contrôlés le ${new Date(lc.at).toLocaleDateString("fr-FR")}, aucun cassé${lc.soft.length ? ` (${lc.soft.length} refusent les robots, à vérifier à la main)` : ""}.`); }
   const lint = readData("lint.json"), n = (lint?.issues || []).length;
   add(n ? "warn" : "ok", "Qualité du contenu", n ? `${n} point${n > 1 ? "s" : ""} signalé${n > 1 ? "s" : ""} (accessibilité, liens, SEO).` : "Aucun problème détecté.");
-  const sess = db.prepare("SELECT COUNT(*) n FROM sessions WHERE expires > ? AND stage = 'ok'").get(now()).n;
+  const sess = (await db.prepare("SELECT COUNT(*) n FROM sessions WHERE expires > ? AND stage = 'ok'").get(now())).n;
   const mem = process.memoryUsage().rss, media = listMedia();
   const env = [["Version de Node.js", process.version], ["Temps de fonctionnement du service", `${Math.floor(process.uptime() / 3600)} h ${Math.floor((process.uptime() % 3600) / 60)} min`], ["Mémoire utilisée", fmtBytes(mem)],
-    ["Taille de la base de données", (() => { try { return fmtBytes(statSync(join(DATA, "blog.db")).size); } catch { return "—"; } })()], ["Images (médiathèque)", `${media.length} fichiers, ${fmtBytes(media.reduce((a, m) => a + m.size, 0))}`],
+    [`Base de données (${db.dialect === "sqlite" ? "SQLite" : db.dialect === "postgres" ? "PostgreSQL" : "MySQL / MariaDB"})`, await dbSize()], ["Images (médiathèque)", `${media.length} fichiers, ${fmtBytes(media.reduce((a, m) => a + m.size, 0))}`],
     ["Sessions d'administration actives", String(sess)], ["Dernière génération du site", (() => { try { return statSync(join(ROOT, "dist")).mtime.toLocaleString("fr-FR"); } catch { return "—"; } })()]];
-  return send(res, 200, V.systemPage({ ...ctxOf(s), msg: msgOf(req) }, { checks, backups: bk.slice(0, 10), env }));
+  return send(res, 200, V.systemPage({ ...await ctxOf(s), msg: msgOf(req) }, { checks, backups: bk.slice(0, 10), env }));
 }
 async function handleSearch(req, res) {
-  const s = gate(req, res); if (!s) return;
+  const s = await gate(req, res); if (!s) return;
   const q = String(new URL(req.url, "http://x").searchParams.get("q") || "").trim().slice(0, 60), low = q.toLowerCase(), groups = [];
   if (low.length >= 1) {
     const push = (label, list) => { if (list.length) groups.push({ label, items: list.slice(0, 6) }); };
@@ -1175,8 +1211,8 @@ async function handleSearch(req, res) {
     if (ok("albums")) push("Albums", getAlbums().filter((a) => `${a.title} ${a.slug}`.toLowerCase().includes(low)).map((a) => ({ t: a.title, s: `${a.images.length} photos`, href: `/admin/albums/${a.slug}` })));
     if (ok("media")) push("Médias", listMedia().filter((m) => `${m.name} ${m.alt || ""}`.toLowerCase().includes(low)).map((m) => ({ t: m.name, s: m.alt || "", href: `/admin/media?q=${encodeURIComponent(q)}` })));
     const like = "%" + q.replace(/[!%_]/g, "!$&") + "%";
-    if (ok("comments")) push("Commentaires", db.prepare("SELECT id, name, slug, body FROM comments WHERE name LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!' ORDER BY created_at DESC LIMIT 6").all(like, like, like).map((c) => ({ t: `${c.name} : ${c.body.slice(0, 60)}`, s: c.slug, href: `/admin/comments?q=${encodeURIComponent(q)}` })));
-    if (ok("newsletter")) push("Abonnés", db.prepare("SELECT email FROM subscribers WHERE email LIKE ? ESCAPE '!' LIMIT 6").all(like).map((x) => ({ t: x.email, s: "", href: `/admin/newsletter?q=${encodeURIComponent(q)}` })));
+    if (ok("comments")) push("Commentaires", (await db.prepare("SELECT id, name, slug, body FROM comments WHERE name LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!' ORDER BY created_at DESC LIMIT 6").all(like, like, like)).map((c) => ({ t: `${c.name} : ${c.body.slice(0, 60)}`, s: c.slug, href: `/admin/comments?q=${encodeURIComponent(q)}` })));
+    if (ok("newsletter")) push("Abonnés", (await db.prepare("SELECT email FROM subscribers WHERE email LIKE ? ESCAPE '!' LIMIT 6").all(like)).map((x) => ({ t: x.email, s: "", href: `/admin/newsletter?q=${encodeURIComponent(q)}` })));
   }
   res.writeHead(200, { ...head(), "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(JSON.stringify({ groups }));
@@ -1185,28 +1221,29 @@ async function handleSearch(req, res) {
 // ---------- Lecteurs (fiche, confiance / blocage) et export des commentaires ----------
 const csvCell = (x) => { const t = String(x ?? ""); return '"' + ("=+-@".includes(t[0]) || t[0] === String.fromCharCode(9) ? "'" : "") + t.replace(/"/g, '""') + '"'; };
 async function handleFeedback(req, res, sub) {
-  const s = gate(req, res); if (!s) return;
+  const s = await gate(req, res); if (!s) return;
   if (sub === "delete") {
     const f = await form(req, 1_000); if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/feedback");
-    db.prepare("DELETE FROM helpful WHERE rowid = ?").run(clampInt(f.id, 1, 2_000_000_000, 0));
-    audit(s.user.id, "feedback_deleted", req);
+    const [hh, ss] = String(f.id || "").split(":");
+    if (/^[0-9a-f]{64}$/.test(hh || "") && SLUG_RE.test(ss || "")) await db.prepare("DELETE FROM helpful WHERE h = ? AND slug = ?").run(hh, ss);
+    await audit(s.user.id, "feedback_deleted", req);
     return redirect(res, "/admin/feedback");
   }
   const fl = new URL(req.url, "http://x").searchParams.get("f"), filter = ["yes", "no", "comment"].includes(fl) ? fl : "all";
-  const where = { all: "1", yes: "vote = 1", no: "vote = 0", comment: "comment <> ''" }[filter];
+  const where = { all: "1 = 1", yes: "vote = 1", no: "vote = 0", comment: "comment <> ''" }[filter];
   const titleOf = (slug) => readItem("post", slug)?.title || "";
-  const rows = db.prepare(`SELECT rowid id, slug, vote, comment, created_at FROM helpful WHERE ${where} ORDER BY created_at DESC LIMIT 200`).all().map((r) => ({ ...r, title: titleOf(r.slug) }));
-  const totals = db.prepare("SELECT slug, SUM(vote = 1) yes, SUM(vote = 0) no FROM helpful GROUP BY slug ORDER BY COUNT(*) DESC LIMIT 100").all().map((t) => ({ ...t, title: titleOf(t.slug) }));
-  const c = db.prepare("SELECT SUM(vote = 1) yes, SUM(vote = 0) no, SUM(comment <> '') wc FROM helpful").get();
-  return send(res, 200, V.feedbackPage({ ...ctxOf(s), msg: msgOf(req) }, rows, totals, getSite().features?.helpful === true, { f: filter, yes: c.yes || 0, no: c.no || 0, withComment: c.wc || 0, p: clampInt(new URL(req.url, "http://x").searchParams.get("p"), 1, 100, 1) }));
+  const rows = (await db.prepare(`SELECT h, slug, vote, comment, created_at FROM helpful WHERE ${where} ORDER BY created_at DESC LIMIT 200`).all()).map(({ h, ...r }) => ({ ...r, id: `${h}:${r.slug}`, title: titleOf(r.slug) }));
+  const totals = (await db.prepare("SELECT slug, SUM(CASE WHEN vote = 1 THEN 1 ELSE 0 END) yes, SUM(CASE WHEN vote = 0 THEN 1 ELSE 0 END) no FROM helpful GROUP BY slug ORDER BY COUNT(*) DESC LIMIT 100").all()).map((t) => ({ ...t, title: titleOf(t.slug) }));
+  const c = await db.prepare("SELECT SUM(CASE WHEN vote = 1 THEN 1 ELSE 0 END) yes, SUM(CASE WHEN vote = 0 THEN 1 ELSE 0 END) no, SUM(CASE WHEN comment <> '' THEN 1 ELSE 0 END) wc FROM helpful").get();
+  return send(res, 200, V.feedbackPage({ ...await ctxOf(s), msg: msgOf(req) }, rows, totals, getSite().features?.helpful === true, { f: filter, yes: c.yes || 0, no: c.no || 0, withComment: c.wc || 0, p: clampInt(new URL(req.url, "http://x").searchParams.get("p"), 1, 100, 1) }));
 }
 async function handleReaders(req, res, sub) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: "comments", msg: msgOf(req) };
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: "comments", msg: msgOf(req) };
   if (sub === "export") {
     const fmt = new URL(req.url, "http://x").searchParams.get("fmt") === "json" ? "json" : "csv";
-    const rows = db.prepare("SELECT id, slug, name, email, body, status, is_author, created_at, parent_id FROM comments ORDER BY created_at DESC").all();
-    audit(s.user.id, "comments_export", req, `${fmt} ${rows.length}`);
+    const rows = await db.prepare("SELECT id, slug, name, email, body, status, is_author, created_at, parent_id FROM comments ORDER BY created_at DESC").all();
+    await audit(s.user.id, "comments_export", req, `${fmt} ${rows.length}`);
     const nl = String.fromCharCode(10);
     if (fmt === "json") {
       res.writeHead(200, { ...head(), "content-type": "application/json; charset=utf-8", "content-disposition": 'attachment; filename="commentaires.json"', "cache-control": "no-store" });
@@ -1221,35 +1258,39 @@ async function handleReaders(req, res, sub) {
     if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) return redirect(res, "/admin/readers");
     if (sub === "rule") {
       const rule = ["trusted", "blocked"].includes(f.rule) ? f.rule : null;
-      if (rule) db.prepare("INSERT INTO reader_rules (email, rule, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO UPDATE SET rule = excluded.rule, created_at = excluded.created_at").run(email, rule, now());
-      else db.prepare("DELETE FROM reader_rules WHERE email = ?").run(email);
-      audit(s.user.id, "reader_rule", req, `${email} ${rule || "none"}`);
+      if (rule) await db.prepare("INSERT INTO reader_rules (email, rule, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO UPDATE SET rule = excluded.rule, created_at = excluded.created_at").run(email, rule, now());
+      else await db.prepare("DELETE FROM reader_rules WHERE email = ?").run(email);
+      await audit(s.user.id, "reader_rule", req, `${email} ${rule || "none"}`);
       return redirect(res, back + "&m=rulesaved");
     }
     if (sub === "purge") {
-      const ids = db.prepare("SELECT id FROM comments WHERE lower(email) = ?").all(email).map((r) => r.id);
-      for (const id of ids) delTree(id);
-      audit(s.user.id, "reader_comments_deleted", req, `${email} ${ids.length}`); await rebuild();
+      const ids = (await db.prepare("SELECT id FROM comments WHERE lower(email) = ?").all(email)).map((r) => r.id);
+      for (const id of ids) await delTree(id);
+      await audit(s.user.id, "reader_comments_deleted", req, `${email} ${ids.length}`); await rebuild();
       return redirect(res, "/admin/readers?m=deleted");
     }
     return send(res, 404, "");
   }
   const q = new URL(req.url, "http://x").searchParams, e = String(q.get("e") || "").trim().toLowerCase().slice(0, 120);
   if (e) {
-    const rows = db.prepare("SELECT * FROM comments WHERE lower(email) = ? ORDER BY created_at DESC LIMIT 100").all(e);
-    const rule = db.prepare("SELECT rule FROM reader_rules WHERE email = ?").get(e)?.rule || null;
-    const sub2 = db.prepare("SELECT status FROM subscribers WHERE email = ?").get(e)?.status || null;
+    const rows = await db.prepare("SELECT * FROM comments WHERE lower(email) = ? ORDER BY created_at DESC LIMIT 100").all(e);
+    const rule = (await db.prepare("SELECT rule FROM reader_rules WHERE email = ?").get(e))?.rule || null;
+    const sub2 = (await db.prepare("SELECT status FROM subscribers WHERE email = ?").get(e))?.status || null;
     return send(res, 200, V.readerPage(ctx, e, rows, rule, sub2));
   }
   const term = String(q.get("q") || "").trim().slice(0, 80), like = "%" + term.replace(/[!%_]/g, "!$&") + "%";
-  const list = db.prepare(`SELECT lower(c.email) email, COUNT(*) total, SUM(c.status = 'approved') ok, SUM(c.status = 'spam') spam, MAX(c.created_at) last, (SELECT rule FROM reader_rules r WHERE r.email = lower(c.email)) rule
+  const list = await db.prepare(`SELECT lower(c.email) email, COUNT(*) total, SUM(CASE WHEN c.status = 'approved' THEN 1 ELSE 0 END) ok, SUM(CASE WHEN c.status = 'spam' THEN 1 ELSE 0 END) spam, MAX(c.created_at) last
     FROM comments c WHERE c.email IS NOT NULL AND c.email <> '' AND (? = '' OR c.email LIKE ? ESCAPE '!') GROUP BY lower(c.email) ORDER BY last DESC LIMIT 200`).all(term, like);
+  if (list.length) {   // règles de confiance : une requête séparée (une sous-requête corrélée sur une expression groupée est refusée par MySQL en mode ONLY_FULL_GROUP_BY)
+    const rules = new Map((await db.prepare(`SELECT email, rule FROM reader_rules WHERE email IN (${inList(list.map(() => 0))})`).all(...list.map((r) => r.email))).map((r) => [String(r.email).toLowerCase(), r.rule]));
+    for (const r of list) r.rule = rules.get(r.email) || null;
+  }
   return send(res, 200, V.readersPage(ctx, list, term));
 }
 
 async function handleNewsletter(req, res, sub, id) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: "newsletter" };
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: "newsletter" };
   if (sub === "preview") {
     const post = readItem("post", String(id || ""));
     if (!post || post.draft) return send(res, 404, V.simplePage("Introuvable", "Article inconnu ou non publié.", ["/admin/newsletter", "Retour"]));
@@ -1257,22 +1298,22 @@ async function handleNewsletter(req, res, sub, id) {
   }
   if (sub === "export") {
     const cell = (x) => { const t = String(x ?? ""); return '"' + (("=+-@".includes(t[0]) || t[0] === String.fromCharCode(9)) ? "'" : "") + t.replace(/"/g, '""') + '"'; };
-    const rows = db.prepare("SELECT email, status, created_at FROM subscribers ORDER BY created_at DESC").all();
-    audit(s.user.id, "newsletter_export", req, String(rows.length));
+    const rows = await db.prepare("SELECT email, status, created_at FROM subscribers ORDER BY created_at DESC").all();
+    await audit(s.user.id, "newsletter_export", req, String(rows.length));
     res.writeHead(200, { ...head(), "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="abonnes.csv"', "cache-control": "no-store" });
     return res.end("\ufeffemail;statut;inscrit_le\n" + rows.map((r) => [r.email, r.status === "active" ? "confirmé" : "en attente", new Date(r.created_at * 1000).toISOString().slice(0, 10)].map(cell).join(";")).join("\n") + "\n");
   }
   if (!sub) {
     const q = new URL(req.url, "http://x").searchParams, filter = ["active", "pending"].includes(q.get("s")) ? q.get("s") : "all", term = String(q.get("q") || "").trim().slice(0, 80);
-    const cnt = (w, ...a) => db.prepare("SELECT COUNT(*) n FROM subscribers WHERE " + w).get(...a).n;
+    const cnt = async (w, ...a) => (await db.prepare("SELECT COUNT(*) n FROM subscribers WHERE " + w).get(...a)).n;
     return send(res, 200, V.newsletterPage({ ...ctx, msg: msgOf(req) }, {
       enabled: Boolean(getSite().newsletter), sending, filter, q: term, p: q.get("p"),
-      counts: { active: cnt("status = 'active'"), pending: cnt("status = 'pending'"), recent: cnt("created_at > ?", now() - 30 * 86400),
-        remindable: cnt("status = 'pending' AND reminded = 0 AND created_at < ? AND created_at > ?", now() - 86400, now() - 6 * 86400),
-        unsub: db.prepare("SELECT COUNT(*) n FROM audit WHERE event = 'newsletter_unsubscribe' AND ts > ?").get(now() - 30 * 86400).n },
-            subs: db.prepare("SELECT * FROM subscribers WHERE (? = 'all' OR status = ?) AND (? = '' OR email LIKE ? ESCAPE '!') ORDER BY created_at DESC LIMIT 500").all(filter, filter, term, "%" + term.replace(/[!%_]/g, "!$&") + "%"),
-      posts: listItems("post").slice(0, 15).map((p) => ({ ...p, sent: db.prepare("SELECT * FROM newsletters WHERE slug = ?").get(p.slug), clicks: db.prepare("SELECT COALESCE(SUM(n), 0) n FROM newsletter_clicks WHERE slug = ?").get(p.slug).n, opens: db.prepare("SELECT COALESCE(SUM(n), 0) n FROM newsletter_opens WHERE slug = ?").get(p.slug).n, aud: audience(p).length })),
-      topics: [...db.prepare("SELECT interests FROM subscribers WHERE status = 'active' AND interests <> ''").all().reduce((m, r) => { for (const i of r.interests.split(",")) m.set(i, (m.get(i) || 0) + 1); return m; }, new Map())].sort((a, b) => b[1] - a[1]).slice(0, 12),
+      counts: { active: await cnt("status = 'active'"), pending: await cnt("status = 'pending'"), recent: await cnt("created_at > ?", now() - 30 * 86400),
+        remindable: await cnt("status = 'pending' AND reminded = 0 AND created_at < ? AND created_at > ?", now() - 86400, now() - 6 * 86400),
+        unsub: (await db.prepare("SELECT COUNT(*) n FROM audit WHERE event = 'newsletter_unsubscribe' AND ts > ?").get(now() - 30 * 86400)).n },
+            subs: await db.prepare("SELECT * FROM subscribers WHERE (? = 'all' OR status = ?) AND (? = '' OR email LIKE ? ESCAPE '!') ORDER BY created_at DESC LIMIT 500").all(filter, filter, term, "%" + term.replace(/[!%_]/g, "!$&") + "%"),
+      posts: await Promise.all(listItems("post").slice(0, 15).map(async (p) => ({ ...p, sent: await db.prepare("SELECT * FROM newsletters WHERE slug = ?").get(p.slug), clicks: (await db.prepare("SELECT COALESCE(SUM(n), 0) n FROM newsletter_clicks WHERE slug = ?").get(p.slug)).n, opens: (await db.prepare("SELECT COALESCE(SUM(n), 0) n FROM newsletter_opens WHERE slug = ?").get(p.slug)).n, aud: (await audience(p)).length }))),
+      topics: [...(await db.prepare("SELECT interests FROM subscribers WHERE status = 'active' AND interests <> ''").all()).reduce((m, r) => { for (const i of r.interests.split(",")) m.set(i, (m.get(i) || 0) + 1); return m; }, new Map())].sort((a, b) => b[1] - a[1]).slice(0, 12),
     }));
   }
   const f = await form(req, 40_000);
@@ -1284,44 +1325,44 @@ async function handleNewsletter(req, res, sub, id) {
       if (f.consent !== "1") return redirect(res, "/admin/newsletter");
       const found = [...new Set(String(f.emails || "").split(/[\s,;]+/).map((x) => x.trim().toLowerCase().replace(/^["'<]+|["'>]+$/g, "")).filter((x) => x.length <= 120 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(x)))].slice(0, 300);
       for (const email of found) {
-        if (db.prepare("SELECT 1 FROM subscribers WHERE email = ?").get(email)) continue;
+        if ((await db.prepare("SELECT 1 FROM subscribers WHERE email = ?").get(email))) continue;
         const token = A.randomToken();
-        db.prepare("INSERT INTO subscribers (email, confirm_hash, created_at) VALUES (?, ?, ?)").run(email, A.sha256(token), now());
+        await db.prepare("INSERT INTO subscribers (email, confirm_hash, created_at) VALUES (?, ?, ?)").run(email, A.sha256(token), now());
         queue.push([email, token]);
       }
-      audit(s.user.id, "newsletter_import", req, `${queue.length} adresse(s)`);
+      await audit(s.user.id, "newsletter_import", req, `${queue.length} adresse(s)`);
     } else {
-      for (const r of db.prepare("SELECT id, email FROM subscribers WHERE status = 'pending' AND reminded = 0 AND created_at < ? AND created_at > ? LIMIT 200").all(now() - 86400, now() - 6 * 86400)) {
+      for (const r of await db.prepare("SELECT id, email FROM subscribers WHERE status = 'pending' AND reminded = 0 AND created_at < ? AND created_at > ? LIMIT 200").all(now() - 86400, now() - 6 * 86400)) {
         const token = A.randomToken();
-        db.prepare("UPDATE subscribers SET confirm_hash = ?, created_at = ?, reminded = 1 WHERE id = ?").run(A.sha256(token), now(), r.id);
+        await db.prepare("UPDATE subscribers SET confirm_hash = ?, created_at = ?, reminded = 1 WHERE id = ?").run(A.sha256(token), now(), r.id);
         queue.push([r.email, token]);
       }
-      audit(s.user.id, "newsletter_remind", req, `${queue.length} rappel(s)`);
+      await audit(s.user.id, "newsletter_remind", req, `${queue.length} rappel(s)`);
     }
     confirming = true;
     (async () => { try { for (const [email, token] of queue) { await sendMail({ to: email, ...T.confirmMail({ url: `${SITE_URL}/api/confirm?e=${encodeURIComponent(email)}&t=${token}` }) }); await sleep(1500); } } finally { confirming = false; } })().catch(() => {});
     return redirect(res, `/admin/newsletter?m=${sub === "import" ? "imported" : "reminded"}`);
   }
-  if (sub === "purge-pending") { const r = db.prepare("DELETE FROM subscribers WHERE status = 'pending'").run(); audit(s.user.id, "subscribers_pending_purged", req, String(r.changes)); return redirect(res, "/admin/newsletter?m=deleted"); }
-  if (sub === "delete") { db.prepare("DELETE FROM subscribers WHERE id = ?").run(Number(id)); audit(s.user.id, "subscriber_deleted", req, String(id)); return redirect(res, "/admin/newsletter?m=deleted"); }
-  if (sub === "cancel") { db.prepare("DELETE FROM newsletters WHERE slug = ? AND status = 'scheduled'").run(String(f.slug || "")); audit(s.user.id, "newsletter_cancelled", req, String(f.slug || "")); return redirect(res, "/admin/newsletter?m=cancelled"); }
+  if (sub === "purge-pending") { const r = await db.prepare("DELETE FROM subscribers WHERE status = 'pending'").run(); await audit(s.user.id, "subscribers_pending_purged", req, String(r.changes)); return redirect(res, "/admin/newsletter?m=deleted"); }
+  if (sub === "delete") { await db.prepare("DELETE FROM subscribers WHERE id = ?").run(Number(id)); await audit(s.user.id, "subscriber_deleted", req, String(id)); return redirect(res, "/admin/newsletter?m=deleted"); }
+  if (sub === "cancel") { await db.prepare("DELETE FROM newsletters WHERE slug = ? AND status = 'scheduled'").run(String(f.slug || "")); await audit(s.user.id, "newsletter_cancelled", req, String(f.slug || "")); return redirect(res, "/admin/newsletter?m=cancelled"); }
   if (sub === "send") {
     const post = readItem("post", String(f.slug || ""));
     if (!post || post.draft) return redirect(res, "/admin/newsletter");
     if (sending) return redirect(res, "/admin/newsletter?m=busy");
     if (f.test === "1") { await sendIssue(post, s.user.email); return redirect(res, "/admin/newsletter?m=test"); }
-    if (db.prepare("SELECT 1 FROM newsletters WHERE slug = ?").get(post.slug)) return redirect(res, "/admin/newsletter?m=already");
+    if ((await db.prepare("SELECT 1 FROM newsletters WHERE slug = ?").get(post.slug))) return redirect(res, "/admin/newsletter?m=already");
     const when = String(f.when || "").trim();
     if (when) { // envoi programmé (heure du serveur, Europe/Paris)
       const t = Math.floor(new Date(when).getTime() / 1000);
       if (!Number.isFinite(t) || t < now() + 60) return redirect(res, "/admin/newsletter?m=badwhen");
-      db.prepare("INSERT INTO newsletters (slug, sent_at, sent_count, status, scheduled_at, everyone) VALUES (?, ?, 0, 'scheduled', ?, ?)").run(post.slug, t, t, f.everyone === "1" ? 1 : 0);
-      audit(s.user.id, "newsletter_scheduled", req, `${post.slug} @ ${when}`);
+      if (!(await db.prepare("INSERT OR IGNORE INTO newsletters (slug, sent_at, sent_count, status, scheduled_at, everyone) VALUES (?, ?, 0, 'scheduled', ?, ?)").run(post.slug, t, t, f.everyone === "1" ? 1 : 0)).changes) return redirect(res, "/admin/newsletter?m=already");
+      await audit(s.user.id, "newsletter_scheduled", req, `${post.slug} @ ${when}`);
       return redirect(res, "/admin/newsletter?m=scheduled");
     }
-    const emails = audience(post, f.everyone === "1");
-    db.prepare("INSERT INTO newsletters (slug, sent_at, sent_count, status, everyone) VALUES (?, ?, 0, 'sending', ?)").run(post.slug, now(), f.everyone === "1" ? 1 : 0);
-    audit(s.user.id, "newsletter_sent", req, `${post.slug} -> ${emails.length}`);
+    const emails = await audience(post, f.everyone === "1");
+    if (!(await db.prepare("INSERT OR IGNORE INTO newsletters (slug, sent_at, sent_count, status, everyone) VALUES (?, ?, 0, 'sending', ?)").run(post.slug, now(), f.everyone === "1" ? 1 : 0)).changes) return redirect(res, "/admin/newsletter?m=already");   // double clic : un seul envoi
+    await audit(s.user.id, "newsletter_sent", req, `${post.slug} -> ${emails.length}`);
     runIssue(post, emails).catch((e) => console.error("[newsletter]", e.message)); // envoi en arrière-plan, 1 message / 1,5 s
     return redirect(res, "/admin/newsletter?m=sending");
   }
@@ -1335,7 +1376,7 @@ async function handleSubscribe(req, res) {
   if (f.website || limited(`sub:${ip}`, 3, 3600_000)) return generic();
   const email = String(f.email || "").trim().toLowerCase();
   if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) || email.length > 120) return generic();
-  const ex = db.prepare("SELECT * FROM subscribers WHERE email = ?").get(email);
+  const ex = await db.prepare("SELECT * FROM subscribers WHERE email = ?").get(email);
   if (ex?.status === "active") return generic();
   if (ex && ex.created_at > now() - 600) return generic(); // une confirmation vient déjà de partir : pas de renvoi avant 10 minutes
   { const rc = getSite().recaptcha; if (rc?.enabled && !(await recaptchaOk(String(f["g-recaptcha-response"] || ""), rc.minScore ?? 0.5, "subscribe"))) return send(res, 400, V.simplePage("Vérification anti-spam échouée", "Le contrôle reCAPTCHA n'a pas abouti. Rechargez la page, autorisez reCAPTCHA puis réessayez.", ["/", "Retour au blog"])); }
@@ -1343,31 +1384,31 @@ async function handleSubscribe(req, res) {
   const token = A.randomToken();
   const known = new Set(listItems("post").flatMap((p) => p.tags.map((t) => slugify(t)).filter(Boolean)));
   const interests = Object.keys(f).filter((k) => k.startsWith("t_") && known.has(k.slice(2))).map((k) => k.slice(2)).slice(0, 12).join(",");
-  if (ex) db.prepare("UPDATE subscribers SET confirm_hash = ?, created_at = ?, interests = ? WHERE id = ?").run(A.sha256(token), now(), interests, ex.id);
-  else db.prepare("INSERT INTO subscribers (email, confirm_hash, created_at, interests) VALUES (?, ?, ?, ?)").run(email, A.sha256(token), now(), interests);
+  if (ex) await db.prepare("UPDATE subscribers SET confirm_hash = ?, created_at = ?, interests = ? WHERE id = ?").run(A.sha256(token), now(), interests, ex.id);
+  else await db.prepare("INSERT INTO subscribers (email, confirm_hash, created_at, interests) VALUES (?, ?, ?, ?)").run(email, A.sha256(token), now(), interests);
   sendMail({ to: email, ...T.confirmMail({ url: `${SITE_URL}/api/confirm?e=${encodeURIComponent(email)}&t=${token}` }) });
   generic();
 }
-function handleConfirm(req, res, url) {
+async function handleConfirm(req, res, url) {
   const email = String(url.searchParams.get("e") || "").toLowerCase(), t = String(url.searchParams.get("t") || "");
-  const sub = db.prepare("SELECT * FROM subscribers WHERE email = ?").get(email);
+  const sub = await db.prepare("SELECT * FROM subscribers WHERE email = ?").get(email);
   if (!sub || !sub.confirm_hash || !A.safeEqual(A.sha256(t), sub.confirm_hash) || sub.created_at < now() - 7 * 86400)
     return send(res, 400, V.simplePage("Lien invalide", "Ce lien de confirmation est invalide ou expiré.", ["/", "Retour"]));
-  db.prepare("UPDATE subscribers SET status = 'active', confirm_hash = NULL, confirmed_at = ? WHERE id = ?").run(now(), sub.id);
+  await db.prepare("UPDATE subscribers SET status = 'active', confirm_hash = NULL, confirmed_at = ? WHERE id = ?").run(now(), sub.id);
   send(res, 200, V.simplePage("Inscription confirmée", "Merci ! Vous recevrez les prochains articles par e-mail.", ["/", "Retour au blog"]));
 }
-function handleUnsubscribe(req, res, url, f) {
+async function handleUnsubscribe(req, res, url, f) {
   const email = String(url.searchParams.get("e") || f?.e || "").toLowerCase(), t = String(url.searchParams.get("t") || f?.t || "");
   if (!email || !A.safeEqual(unsubToken(email), t)) return send(res, 400, V.simplePage("Lien invalide", "Ce lien de désinscription est invalide.", ["/", "Retour"]));
-  db.prepare("DELETE FROM subscribers WHERE email = ?").run(email);
-  audit(null, "newsletter_unsubscribe", req, "");
+  await db.prepare("DELETE FROM subscribers WHERE email = ?").run(email);
+  await audit(null, "newsletter_unsubscribe", req, "");
   send(res, 200, V.simplePage("Désinscription effectuée", "Votre adresse a été supprimée de la liste.", ["/", "Retour au blog"]));
 }
 
 // ---------- Widgets des barres latérales ----------
 async function handleWidgets(req, res) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: "widgets" };
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: "widgets" };
   if (req.method === "GET") return send(res, 200, V.widgetsPage({ ...ctx, msg: msgOf(req) }, getWidgets()));
   const p = new URLSearchParams((await readBody(req, 60_000)).toString("utf8")), f = Object.fromEntries(p);
   if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/widgets");
@@ -1388,7 +1429,7 @@ async function handleWidgets(req, res) {
   if (f.add === "1" && list.filter((w) => w.type === "text").length < 8) list.push({ id: "t" + randomBytes(4).toString("hex").slice(0, 8), type: "text", side: "right", title: "Nouveau widget", body: "Votre texte en **Markdown**.", _pos: 99 });
   list.sort((a, b) => a._pos - b._pos);
   writeJson("widgets.json", { widgets: list.map(({ _pos, ...w }) => w), archivesPage: f.archives_page === "year" ? "year" : "month" });
-  audit(s.user.id, "widgets_saved", req);
+  await audit(s.user.id, "widgets_saved", req);
   await rebuild();
   return redirect(res, "/admin/widgets?m=widgets");
 }
@@ -1396,7 +1437,7 @@ async function handleWidgets(req, res) {
 // ---------- WAF : rubrique d'administration (listes, règles, événements) ; la configuration nginx est appliquée par une unité systemd root ----------
 const edgeAdmin = createEdgeAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, rebuild });
 const backupAdmin = createBackupAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit });
-const secAdmin = createSecurityAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, clientIp, mfaMissing: () => db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'admin' AND totp_enabled = 0").get().n });
+const secAdmin = createSecurityAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, clientIp, mfaMissing: async () => (await db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'admin' AND totp_enabled = 0").get()).n });
 const langAdmin = createLangAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, rebuild });
 const wafAdmin = createWafAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, clientIp });
 
@@ -1465,20 +1506,20 @@ async function autoFix(userId, req, only = null) {
     }
   }
   writeFileSync(fixFile(), JSON.stringify({ when: new Date().toISOString(), items, counts }));
-  audit(userId, "quality_autofix", req, String(items));
+  await audit(userId, "quality_autofix", req, String(items));
   await rebuild();
 }
 
 // ---------- Menu, réglages, profil ----------
 async function handleSimpleForm(req, res, kind) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: kind };
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: kind };
   const site = getSite();
   if (req.method === "GET") return send(res, 200, kind === "menu" ? V.menuPage({ ...ctx, msg: msgOf(req) }, menuToText(getMenu()), pageChoices()) : V.settingsPage({ ...ctx, msg: msgOf(req) }, site, undefined, { hasSecret: Boolean(readSecrets().recaptcha), media: listMedia().filter((m) => m.name.endsWith(".webp")).slice(0, 60).map((m) => m.thumb) }));
   const f = await form(req, 200_000);
   if (!csrfOk(req, s, f)) return badCsrf(res);
   try {
-    if (kind === "menu") { writeJson("menu.json", textToMenu(String(f.menu || ""))); audit(s.user.id, "menu_saved", req); await rebuild(); return redirect(res, "/admin/menu?m=menu"); }
+    if (kind === "menu") { writeJson("menu.json", textToMenu(String(f.menu || ""))); await audit(s.user.id, "menu_saved", req); await rebuild(); return redirect(res, "/admin/menu?m=menu"); }
     const parseLinks = (t, max, label) => String(t || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
       const [name, url] = l.split("|").map((x) => x.trim());
       if (!name || name.length > 60 || !/^https?:\/\/[^\s"'<>]+$/.test(url || "") || url.length > 300) throw new Error(`${label} invalide : « ${l.slice(0, 50)} »`);
@@ -1534,7 +1575,7 @@ async function handleSimpleForm(req, res, kind) {
     writeJson("site.json", next);
     writeCspMode(next);
     writeMaintenance(next.maintenance);
-    audit(s.user.id, "settings_saved", req);
+    await audit(s.user.id, "settings_saved", req);
     await rebuild();
     redirect(res, "/admin/settings?m=settings");
   } catch (e) {
@@ -1544,7 +1585,7 @@ async function handleSimpleForm(req, res, kind) {
 
 // Logo du site : PNG / JPEG / WebP (pas de SVG : pas de contenu actif), 1 Mo max, stocké hors du dossier publié puis copié au build
 async function handleLogo(req, res, sub) {
-  const s = gate(req, res); if (!s) return;
+  const s = await gate(req, res); if (!s) return;
   const logoDir = join(DATA, "logo");
   mkdirSync(logoDir, { recursive: true, mode: 0o700 });
   const cur = readJsonFile("site.json").logo;
@@ -1558,7 +1599,7 @@ async function handleLogo(req, res, sub) {
     if (!csrfOk(req, s, await form(req, 1_000))) return badCsrf(res, "/admin/settings");
     if (cur) try { unlinkSync(join(logoDir, cur)); } catch { /* déjà supprimé */ }
     const site = readJsonFile("site.json"); delete site.logo; writeJson("site.json", site);
-    audit(s.user.id, "logo_removed", req); await rebuild();
+    await audit(s.user.id, "logo_removed", req); await rebuild();
     return redirect(res, "/admin/settings?m=logo");
   }
   if (!csrfOk(req, s, null)) return text(res, 403, "CSRF");
@@ -1568,25 +1609,25 @@ async function handleLogo(req, res, sub) {
   writeFileSync(join(logoDir, name), buf, { mode: 0o600 });
   if (cur) try { unlinkSync(join(logoDir, cur)); } catch { /* déjà supprimé */ }
   writeJson("site.json", { ...readJsonFile("site.json"), logo: name });
-  audit(s.user.id, "logo_changed", req); await rebuild();
+  await audit(s.user.id, "logo_changed", req); await rebuild();
   return text(res, 200, "ok");
 }
 
 async function handleProfile(req, res, sub) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: "profile" }, u = s.user;
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: "profile" }, u = s.user;
   if (sub === "avatar-get") {
     const f = u.avatar && join(DATA, "avatars", u.avatar);
     if (!f || !existsSync(f)) return text(res, 404, "");
     res.writeHead(200, { ...head(), "content-type": IMG[extname(f).slice(1)], "cache-control": "private, max-age=60" });
     return res.end(readFileSync(f));
   }
-  if (!sub) return send(res, 200, V.profilePage({ ...ctx, msg: msgOf(req) }, u, undefined, db.prepare("SELECT id, ip, ua, created FROM sessions WHERE user_id = ? AND stage = 'ok' AND expires > ? ORDER BY created DESC").all(u.id, now()).map((x) => ({ ...x, sid: x.id.slice(0, 16), current: x.id === s.id })), db.prepare("SELECT id, name, created_at, last_used FROM passkeys WHERE user_id = ? ORDER BY id").all(u.id)));
+  if (!sub) return send(res, 200, V.profilePage({ ...ctx, msg: msgOf(req) }, u, undefined, (await db.prepare("SELECT id, ip, ua, created FROM sessions WHERE user_id = ? AND stage = 'ok' AND expires > ? ORDER BY created DESC").all(u.id, now())).map((x) => ({ ...x, sid: x.id.slice(0, 16), current: x.id === s.id })), await db.prepare("SELECT id, name, created_at, last_used FROM passkeys WHERE user_id = ? ORDER BY id").all(u.id)));
   if (sub === "session-revoke" || sub === "sessions-others") {
     const f = await form(req, 1_000);
     if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/profile");
-    const r = sub === "sessions-others" ? db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(u.id, s.id) : /^[0-9a-f]{16}$/.test(String(f.sid || "")) ? db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ? AND substr(id, 1, 16) = ?").run(u.id, s.id, f.sid) : { changes: 0 };
-    audit(u.id, "session_revoked", req, String(r.changes));
+    const r = sub === "sessions-others" ? (await db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").run(u.id, s.id)) : /^[0-9a-f]{16}$/.test(String(f.sid || "")) ? (await db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ? AND substr(id, 1, 16) = ?").run(u.id, s.id, f.sid)) : { changes: 0 };
+    await audit(u.id, "session_revoked", req, String(r.changes));
     return redirect(res, "/admin/profile?m=sessions");
   }
   if (sub === "avatar") {
@@ -1596,24 +1637,24 @@ async function handleProfile(req, res, sub) {
     const name = `${u.id}-${A.randomToken().slice(0, 12).replace(/[^A-Za-z0-9]/g, "x")}.${kind}`;
     writeFileSync(join(DATA, "avatars", name), buf, { mode: 0o600 });
     if (u.avatar) try { unlinkSync(join(DATA, "avatars", u.avatar)); } catch { /* déjà supprimé */ }
-    db.prepare("UPDATE users SET avatar = ? WHERE id = ?").run(name, u.id);
-    audit(u.id, "avatar_changed", req);
+    await db.prepare("UPDATE users SET avatar = ? WHERE id = ?").run(name, u.id);
+    await audit(u.id, "avatar_changed", req);
     return text(res, 200, "ok");
   }
   if (sub === "name") {
     const f = await form(req, 1_000);
     if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/profile");
-    db.prepare("UPDATE users SET name = ? WHERE id = ?").run(String(f.name || "").trim().slice(0, 60), u.id);
+    await db.prepare("UPDATE users SET name = ? WHERE id = ?").run(String(f.name || "").trim().slice(0, 60), u.id);
     await rebuild();
     return redirect(res, "/admin/profile?m=name");
   }
   if (sub === "recovery") {
     const f = await form(req, 2_000);
     if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/profile");
-    if (!(await A.verifyPassword(String(f.password || "").slice(0, 200), u.pw_hash))) { audit(u.id, "recovery_regen_fail", req); return send(res, 401, V.profilePage(ctx, u, "Mot de passe incorrect.")); }
+    if (!(await A.verifyPassword(String(f.password || "").slice(0, 200), u.pw_hash))) { await audit(u.id, "recovery_regen_fail", req); return send(res, 401, V.profilePage(ctx, u, "Mot de passe incorrect.")); }
     const { codes, hashes } = A.newRecoveryCodes();
-    db.prepare("UPDATE users SET recovery = ? WHERE id = ?").run(JSON.stringify(hashes), u.id);
-    audit(u.id, "recovery_regenerated", req);
+    await db.prepare("UPDATE users SET recovery = ? WHERE id = ?").run(JSON.stringify(hashes), u.id);
+    await audit(u.id, "recovery_regenerated", req);
     return send(res, 200, V.recoveryPage(s.csrf, codes));
   }
   text(res, 404, "");
@@ -1631,49 +1672,49 @@ async function handlePasskey(req, res, sub) {
   if (req.method !== "POST") return json(res, 405, { error: "method" });
   const ip = clientIp(req);
   if (sub === "login/begin") {
-    if (!hasPasskeys()) return json(res, 404, { error: "Aucune clé d'accès enregistrée." });
+    if (!(await hasPasskeys())) return json(res, 404, { error: "Aucune clé d'accès enregistrée." });
     if (limited(`pk:${ip}`, 30, 15 * 60_000)) return json(res, 429, { error: "Trop de tentatives." });
     const state = W.b64u(randomBytes(16)), challenge = pkIssue("login:" + state, 0);
     return json(res, 200, { state, publicKey: { challenge, rpId: RP_ID, timeout: 60_000, userVerification: "required", allowCredentials: [] } });
   }
   if (sub === "login/finish") {
     if (limited(`pk:${ip}`, 30, 15 * 60_000)) return json(res, 429, { error: "Trop de tentatives." });
-    const fail = (why) => { audit(null, "passkey_login_fail", req, why); return json(res, 401, { error: "Clé d'accès refusée." }); };
+    const fail = async (why) => { await audit(null, "passkey_login_fail", req, why); return json(res, 401, { error: "Clé d'accès refusée." }); };
     const b = await readJsonBody(req);
-    if (!b) return fail("corps invalide");
+    if (!b) return await fail("corps invalide");
     const challenge = pkTake("login:" + str(b.state, 40), 0);
-    if (!challenge) return fail("défi expiré");
-    const row = db.prepare("SELECT * FROM passkeys WHERE cred_id = ?").get(str(b.id, 1400));
-    if (!row) return fail("clé inconnue");
+    if (!challenge) return await fail("défi expiré");
+    const row = await db.prepare("SELECT * FROM passkeys WHERE cred_id = ?").get(str(b.id, 1400));
+    if (!row) return await fail("clé inconnue");
     try {
       const r = W.verifyAssertion(
         { clientDataJSON: W.fromB64u(str(b.clientDataJSON)), authenticatorData: W.fromB64u(str(b.authenticatorData)), signature: W.fromB64u(str(b.signature)) },
         { challenge, origin: SITE_ORIGIN, rpId: RP_ID, publicKey: row.pubkey, alg: row.alg, counter: row.counter });
       if (b.userHandle && W.fromB64u(str(b.userHandle, 100)).toString() !== String(row.user_id)) throw new Error("utilisateur incohérent");
-      db.prepare("UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ?").run(r.counter, now(), row.id);
-    } catch (e) { return fail(String(e.message).slice(0, 100)); }
-    const u = db.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id);
-    if (!u) return fail("compte supprimé");
-    loginSucceeded(req, u); audit(u.id, "passkey_login_ok", req, row.name);
-    res.writeHead(200, { "content-type": "application/json", ...head(), "set-cookie": createSession(req, u.id, "ok", 1800) });
+      await db.prepare("UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ?").run(r.counter, now(), row.id);
+    } catch (e) { return await fail(String(e.message).slice(0, 100)); }
+    const u = await db.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id);
+    if (!u) return await fail("compte supprimé");
+    await loginSucceeded(req, u); await audit(u.id, "passkey_login_ok", req, row.name);
+    res.writeHead(200, { "content-type": "application/json", ...head(), "set-cookie": await createSession(req, u.id, "ok", 1800) });
     return res.end(JSON.stringify({ ok: true, to: u.must_change ? "/admin/password" : "/admin/dashboard" }));
   }
   // Gestion des clés du compte connecté
-  const s = getSession(req);
+  const s = await getSession(req);
   if (!s || s.stage !== "ok") return json(res, 401, { error: "Session expirée." });
   const u = s.user;
   const del = sub.match(/^(\d+)\/delete$/);
   if (del) {
     const f = await form(req, 1_000);
     if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/profile");
-    const r = db.prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ?").run(Number(del[1]), u.id);
-    if (r.changes) audit(u.id, "passkey_deleted", req, del[1]);
+    const r = await db.prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ?").run(Number(del[1]), u.id);
+    if (r.changes) await audit(u.id, "passkey_deleted", req, del[1]);
     return redirect(res, "/admin/profile?m=passkeydel");
   }
   if (!csrfOk(req, s, null)) return json(res, 403, { error: "csrf" });
   if (sub === "register/begin") {
     const challenge = pkIssue("reg:" + s.id, u.id);
-    const exclude = db.prepare("SELECT cred_id FROM passkeys WHERE user_id = ?").all(u.id).map((r) => ({ type: "public-key", id: r.cred_id }));
+    const exclude = (await db.prepare("SELECT cred_id FROM passkeys WHERE user_id = ?").all(u.id)).map((r) => ({ type: "public-key", id: r.cred_id }));
     return json(res, 200, { publicKey: {
       challenge, rp: { id: RP_ID, name: getSite().title }, user: { id: W.b64u(Buffer.from(String(u.id))), name: u.email, displayName: u.name || u.email },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -8 }, { type: "public-key", alg: -257 }],
@@ -1683,12 +1724,12 @@ async function handlePasskey(req, res, sub) {
   if (sub === "register/finish") {
     const b = await readJsonBody(req), challenge = pkTake("reg:" + s.id, u.id);
     if (!b || !challenge) return json(res, 400, { error: "Demande expirée : recommencez." });
-    if (db.prepare("SELECT COUNT(*) n FROM passkeys WHERE user_id = ?").get(u.id).n >= 10) return json(res, 400, { error: "10 clés d'accès au maximum." });
+    if ((await db.prepare("SELECT COUNT(*) n FROM passkeys WHERE user_id = ?").get(u.id)).n >= 10) return json(res, 400, { error: "10 clés d'accès au maximum." });
     try {
       const r = W.verifyRegistration({ clientDataJSON: W.fromB64u(str(b.clientDataJSON)), attestationObject: W.fromB64u(str(b.attestationObject, 20_000)) }, { challenge, origin: SITE_ORIGIN, rpId: RP_ID });
       const name = str(b.name, 60).replace(/[\r\n]+/g, " ").trim() || "Clé d'accès";
-      db.prepare("INSERT INTO passkeys (user_id, cred_id, pubkey, alg, counter, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(u.id, r.credId, r.publicKey, r.alg, r.counter, name, now());
-      audit(u.id, "passkey_added", req, name);
+      await db.prepare("INSERT INTO passkeys (user_id, cred_id, pubkey, alg, counter, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(u.id, r.credId, r.publicKey, r.alg, r.counter, name, now());
+      await audit(u.id, "passkey_added", req, name);
       return json(res, 200, { ok: true });
     } catch (e) {
       const dup = /UNIQUE/.test(String(e.message));
@@ -1700,19 +1741,19 @@ async function handlePasskey(req, res, sub) {
 
 // ---------- Utilisateurs et rôles (administrateurs uniquement) ----------
 async function handleUsers(req, res, id, action) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: "users" };
-  const adminCount = () => db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'admin'").get().n;
-  const list = () => db.prepare("SELECT id, email, name, role, totp_enabled, created_at, (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) passkeys, (SELECT MAX(ts) FROM audit a WHERE a.user_id = users.id AND a.event IN ('login_ok')) last_login FROM users ORDER BY id").all();
-  if (req.method === "GET") return send(res, 200, V.usersPage({ ...ctx, msg: msgOf(req) }, list()));
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: "users" };
+  const adminCount = async () => (await db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'admin'").get()).n;
+  const list = async () => (await db.prepare("SELECT id, email, name, role, totp_enabled, created_at, (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) passkeys, (SELECT MAX(ts) FROM audit a WHERE a.user_id = users.id AND a.event IN ('login_ok')) last_login FROM users ORDER BY id").all());
+  if (req.method === "GET") return send(res, 200, V.usersPage({ ...ctx, msg: msgOf(req) }, await list()));
   const f = await form(req, 3_000);
   if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/users");
-  const page = (err) => send(res, 400, V.usersPage(ctx, list(), err));
+  const page = async (err) => send(res, 400, V.usersPage(ctx, await list(), err));
   // Lien d'invitation (3 jours) : l'utilisateur choisit lui-même son mot de passe, puis active le MFA
   const invite = async (u, label) => {
     const token = A.randomToken();
-    db.prepare("DELETE FROM resets WHERE user_id = ?").run(u.id);
-    db.prepare("INSERT INTO resets (id, user_id, expires) VALUES (?, ?, ?)").run(A.sha256(token), u.id, now() + 3 * 86400);
+    await db.prepare("DELETE FROM resets WHERE user_id = ?").run(u.id);
+    await db.prepare("INSERT INTO resets (id, user_id, expires) VALUES (?, ?, ?)").run(A.sha256(token), u.id, now() + 3 * 86400);
     const url = `${SITE_URL}/admin/reset?token=${token}`;
     const mailed = await sendMail({ to: u.email, subject: "Invitation à l'administration du blog", ...T.renderMail({ preheader: "Créez votre mot de passe", title: "Vous êtes invité(e) à administrer le blog",
       paragraphs: [`Un compte « ${V.ROLES[u.role] || u.role} » a été créé pour vous. Choisissez votre mot de passe (lien valable 3 jours), puis activez la double authentification.`], button: { label: "Créer mon mot de passe", url }, fallbackUrl: url, footer: "Si vous n'attendiez pas ce message, ignorez-le." }) });
@@ -1720,41 +1761,41 @@ async function handleUsers(req, res, id, action) {
   };
   if (!id) {
     const email = String(f.email || "").trim().toLowerCase().slice(0, 120), name = String(f.name || "").trim().slice(0, 60), role = V.ROLES[f.role] ? f.role : "editor";
-    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) return page("Adresse e-mail invalide.");
-    if (db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) return page("Un compte existe déjà avec cette adresse.");
-    const r = db.prepare("INSERT INTO users (email, name, pw_hash, must_change, created_at, role) VALUES (?, ?, ?, 1, ?, ?)").run(email, name, await A.hashPassword(A.randomToken()), now(), role);
-    audit(s.user.id, "user_created", req, `${email} (${role})`);
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) return await page("Adresse e-mail invalide.");
+    if ((await db.prepare("SELECT 1 FROM users WHERE email = ?").get(email))) return await page("Un compte existe déjà avec cette adresse.");
+    const r = await db.prepare("INSERT INTO users (email, name, pw_hash, must_change, created_at, role) VALUES (?, ?, ?, 1, ?, ?)").run(email, name, await A.hashPassword(A.randomToken()), now(), role);
+    await audit(s.user.id, "user_created", req, `${email} (${role})`);
     return invite({ id: Number(r.lastInsertRowid), email, role }, "Compte créé");
   }
-  const t = db.prepare("SELECT * FROM users WHERE id = ?").get(Number(id));
+  const t = await db.prepare("SELECT * FROM users WHERE id = ?").get(Number(id));
   if (!t) return redirect(res, "/admin/users");
   const self = t.id === s.user.id;
   if (action === "role") {
     const role = V.ROLES[f.role] ? f.role : null;
     if (!role || role === t.role) return redirect(res, "/admin/users");
-    if (self) return page("Vous ne pouvez pas modifier votre propre rôle.");
-    if (t.role === "admin" && adminCount() <= 1) return page("Il doit rester au moins un administrateur.");
-    db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, t.id);
-    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(t.id);
-    audit(s.user.id, "user_role", req, `${t.email} ${t.role} -> ${role}`);
+    if (self) return await page("Vous ne pouvez pas modifier votre propre rôle.");
+    if (t.role === "admin" && (await adminCount()) <= 1) return await page("Il doit rester au moins un administrateur.");
+    await db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, t.id);
+    await db.prepare("DELETE FROM sessions WHERE user_id = ?").run(t.id);
+    await audit(s.user.id, "user_role", req, `${t.email} ${t.role} -> ${role}`);
     return redirect(res, "/admin/users?m=userrole");
   }
   if (action === "delete") {
-    if (self) return page("Vous ne pouvez pas supprimer votre propre compte.");
-    if (t.role === "admin" && adminCount() <= 1) return page("Il doit rester au moins un administrateur.");
+    if (self) return await page("Vous ne pouvez pas supprimer votre propre compte.");
+    if (t.role === "admin" && (await adminCount()) <= 1) return await page("Il doit rester au moins un administrateur.");
     if (t.avatar) try { unlinkSync(join(DATA, "avatars", t.avatar)); } catch { /* déjà supprimé */ }
-    db.prepare("DELETE FROM users WHERE id = ?").run(t.id);
-    audit(s.user.id, "user_deleted", req, t.email);
+    await db.prepare("DELETE FROM users WHERE id = ?").run(t.id);
+    await audit(s.user.id, "user_deleted", req, t.email);
     return redirect(res, "/admin/users?m=userdel");
   }
   if (action === "sessions") {
-    const r = db.prepare("DELETE FROM sessions WHERE user_id = ?").run(t.id);
-    audit(s.user.id, "user_sessions_revoked", req, `${t.email} ${r.changes}`);
+    const r = await db.prepare("DELETE FROM sessions WHERE user_id = ?").run(t.id);
+    await audit(s.user.id, "user_sessions_revoked", req, `${t.email} ${r.changes}`);
     return redirect(res, "/admin/users?m=sessions");
   }
   if (action === "reset") {
-    audit(s.user.id, "user_invite_resent", req, t.email);
-    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(t.id);
+    await audit(s.user.id, "user_invite_resent", req, t.email);
+    await db.prepare("DELETE FROM sessions WHERE user_id = ?").run(t.id);
     return invite(t, "Nouveau lien d'invitation");
   }
   return redirect(res, "/admin/users");
@@ -1770,7 +1811,7 @@ const AUDIT_GROUPS = {
   admin: ["user_%", "transfer_%", "audit_%"],
 };
 async function handleAudit(req, res) {
-  const s = gate(req, res); if (!s) return;
+  const s = await gate(req, res); if (!s) return;
   const q = new URL(req.url, "http://x").searchParams, g = AUDIT_GROUPS[q.get("g")] ? q.get("g") : "", term = String(q.get("q") || "").trim().slice(0, 80), uid = Number(q.get("u")) || 0, csv = q.get("fmt") === "csv";
   const page = Math.max(1, Math.min(1000, Number(q.get("p")) || 1)), PER = 100;
   const where = [], args = [];
@@ -1779,32 +1820,32 @@ async function handleAudit(req, res) {
   if (uid) { where.push("a.user_id = ?"); args.push(uid); }
   const sql = `SELECT a.*, u.name uname, u.email uemail FROM audit a LEFT JOIN users u ON u.id = a.user_id${where.length ? " WHERE " + where.join(" AND ") : ""} ORDER BY a.id DESC LIMIT ? OFFSET ?`;
   if (csv) {
-    const rows = db.prepare(sql).all(...args, 5000, 0), nl = String.fromCharCode(10);
-    audit(s.user.id, "audit_export", req, String(rows.length));
+    const rows = await db.prepare(sql).all(...args, 5000, 0), nl = String.fromCharCode(10);
+    await audit(s.user.id, "audit_export", req, String(rows.length));
     res.writeHead(200, { ...head(), "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="journal.csv"', "cache-control": "no-store" });
     return res.end(String.fromCharCode(0xfeff) + "date;evenement;utilisateur;ip;detail" + nl + rows.map((r) => [new Date(r.ts * 1000).toISOString().slice(0, 19).replace("T", " "), r.event, r.uemail || "", r.ip || "", r.detail || ""].map(csvCell).join(";")).join(nl) + nl);
   }
-  const rows = db.prepare(sql).all(...args, PER + 1, (page - 1) * PER);
-  const users = db.prepare("SELECT id, name, email FROM users ORDER BY id").all();
-  return send(res, 200, V.auditPage({ ...ctxOf(s), active: "audit" }, { rows: rows.slice(0, PER), more: rows.length > PER, page, g, q: term, u: uid, users }));
+  const rows = await db.prepare(sql).all(...args, PER + 1, (page - 1) * PER);
+  const users = await db.prepare("SELECT id, name, email FROM users ORDER BY id").all();
+  return send(res, 200, V.auditPage({ ...await ctxOf(s), active: "audit" }, { rows: rows.slice(0, PER), more: rows.length > PER, page, g, q: term, u: uid, users }));
 }
 
 // ---------- Newsletter : clic sur le bouton de l'e-mail (compteur agrégé, sans identifiant ni cookie) ----------
-function handleGo(req, res, url) {
+async function handleGo(req, res, url) {
   const slug = String(url.searchParams.get("s") || ""), p = SLUG_RE.test(slug) ? readItem("post", slug) : null;
   const live = Boolean(p && !p.draft && !p.scheduled);
   if (live && !limited(`go:${clientIp(req)}`, 30, 60_000) && !/bot|crawl|spider|preview|prefetch|proxy|scan|curl|wget|python|java|headless/i.test(String(req.headers["user-agent"] || "")))
-    db.prepare("INSERT INTO newsletter_clicks (slug, day, n) VALUES (?, ?, 1) ON CONFLICT(slug, day) DO UPDATE SET n = n + 1").run(slug, todayParis());
+    await db.prepare("INSERT INTO newsletter_clicks (slug, day, n) VALUES (?, ?, 1) ON CONFLICT(slug, day) DO UPDATE SET n = newsletter_clicks.n + 1").run(slug, todayParis());
   res.writeHead(302, { location: `${SITE_URL}${live ? `/${slug}/` : "/"}`, "cache-control": "no-store", "referrer-policy": "no-referrer" });
   res.end();
 }
 
 // ---------- Newsletter : ouverture (pixel 1x1, compteur agrégé par jour, sans identifiant ni cookie ; approximatif : certains clients bloquent ou préchargent les images) ----------
 const GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
-function handleOpen(req, res, url) {
+async function handleOpen(req, res, url) {
   const slug = String(url.searchParams.get("s") || ""), p = SLUG_RE.test(slug) ? readItem("post", slug) : null;
   if (p && !p.draft && !p.scheduled && !limited(`op:${clientIp(req)}`, 30, 60_000) && !/bot|crawl|spider|scan|curl|wget|python|java|headless/i.test(String(req.headers["user-agent"] || "")))
-    db.prepare("INSERT INTO newsletter_opens (slug, day, n) VALUES (?, ?, 1) ON CONFLICT(slug, day) DO UPDATE SET n = n + 1").run(slug, todayParis());
+    await db.prepare("INSERT INTO newsletter_opens (slug, day, n) VALUES (?, ?, 1) ON CONFLICT(slug, day) DO UPDATE SET n = newsletter_opens.n + 1").run(slug, todayParis());
   res.writeHead(200, { "content-type": "image/gif", "content-length": GIF.length, "cache-control": "no-store, max-age=0", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" });
   res.end(GIF);
 }
@@ -1812,16 +1853,16 @@ function handleOpen(req, res, url) {
 // ---------- Réactions des lecteurs (👍 ❤️ 🔥 💡) : un vote par visiteur et par emoji (empreinte HMAC, aucune adresse IP stockée) ----------
 const REACTIONS = ["👍", "❤️", "🔥", "💡"];
 const liveSlug = (slug) => { const p = SLUG_RE.test(slug) ? readItem("post", slug) : null; return p && !p.draft && !p.scheduled ? p : null; };
-const reactionCounts = (slug) => Object.fromEntries(REACTIONS.map((e) => [e, db.prepare("SELECT n FROM reactions WHERE slug = ? AND emoji = ?").get(slug, e)?.n || 0]));
+const reactionCounts = async (slug) => { const by = Object.fromEntries((await db.prepare("SELECT emoji, n FROM reactions WHERE slug = ?").all(slug)).map((r) => [r.emoji, r.n])); return Object.fromEntries(REACTIONS.map((e) => [e, by[e] || 0])); };
 async function handleReact(req, res, url) {
   const ip = clientIp(req);
   if (req.method === "GET") {
     const slug = String(url.searchParams.get("s") || "");
     if (!liveSlug(slug)) return json(res, 404, { error: "inconnu" });
     const h = A.hmacId(`react:${ip}:${req.headers["user-agent"] || ""}`);
-    const mine = db.prepare("SELECT emoji FROM reaction_votes WHERE h = ? AND slug = ?").all(h, slug).map((r) => r.emoji);
+    const mine = (await db.prepare("SELECT emoji FROM reaction_votes WHERE h = ? AND slug = ?").all(h, slug)).map((r) => r.emoji);
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    return res.end(JSON.stringify({ counts: reactionCounts(slug), mine }));
+    return res.end(JSON.stringify({ counts: await reactionCounts(slug), mine }));
   }
   if (!String(req.headers["content-type"] || "").startsWith("application/json") || String(req.headers.origin || SITE_URL) !== SITE_URL) return json(res, 400, { error: "requête refusée" });
   if (limited(`rx:${ip}`, 30, 3600_000)) return json(res, 429, { error: "Trop de réactions, réessayez plus tard." });
@@ -1829,15 +1870,13 @@ async function handleReact(req, res, url) {
   const slug = String(b?.s || ""), emoji = String(b?.e || "");
   if (!liveSlug(slug) || !REACTIONS.includes(emoji)) return json(res, 400, { error: "requête invalide" });
   const h = A.hmacId(`react:${ip}:${req.headers["user-agent"] || ""}`);
-  const had = db.prepare("SELECT 1 FROM reaction_votes WHERE h = ? AND slug = ? AND emoji = ?").get(h, slug, emoji);
-  if (had) { // un second clic retire la réaction
-    db.prepare("DELETE FROM reaction_votes WHERE h = ? AND slug = ? AND emoji = ?").run(h, slug, emoji);
-    db.prepare("UPDATE reactions SET n = MAX(0, n - 1) WHERE slug = ? AND emoji = ?").run(slug, emoji);
-  } else {
-    db.prepare("INSERT INTO reaction_votes (h, slug, emoji) VALUES (?, ?, ?)").run(h, slug, emoji);
-    db.prepare("INSERT INTO reactions (slug, emoji, n) VALUES (?, ?, 1) ON CONFLICT(slug, emoji) DO UPDATE SET n = n + 1").run(slug, emoji);
-  }
-  return json(res, 200, { counts: reactionCounts(slug), mine: db.prepare("SELECT emoji FROM reaction_votes WHERE h = ? AND slug = ?").all(h, slug).map((r) => r.emoji) });
+  // Un second clic retire la réaction. Chaque étape ne modifie le compteur que si elle a réellement changé une ligne :
+  // deux requêtes simultanées ne peuvent donc ni fausser le total ni provoquer d'erreur de clé dupliquée.
+  const removed = await db.prepare("DELETE FROM reaction_votes WHERE h = ? AND slug = ? AND emoji = ?").run(h, slug, emoji);
+  if (removed.changes) await db.prepare("UPDATE reactions SET n = CASE WHEN n > 0 THEN n - 1 ELSE 0 END WHERE slug = ? AND emoji = ?").run(slug, emoji);
+  else if ((await db.prepare("INSERT OR IGNORE INTO reaction_votes (h, slug, emoji) VALUES (?, ?, ?)").run(h, slug, emoji)).changes)
+    await db.prepare("INSERT INTO reactions (slug, emoji, n) VALUES (?, ?, 1) ON CONFLICT(slug, emoji) DO UPDATE SET n = reactions.n + 1").run(slug, emoji);
+  return json(res, 200, { counts: await reactionCounts(slug), mine: (await db.prepare("SELECT emoji FROM reaction_votes WHERE h = ? AND slug = ?").all(h, slug)).map((r) => r.emoji) });
 }
 
 // ---------- « Cet article vous a aidé ? » : un avis par visiteur et par article (empreinte HMAC, aucune adresse IP stockée) ----------
@@ -1850,7 +1889,7 @@ async function handleHelpful(req, res) {
   const slug = String(b?.s || ""), vote = b?.v === 1 ? 1 : b?.v === 0 ? 0 : -1, comment = String(b?.c || "").replace(/\s+/g, " ").trim().slice(0, 300);
   if (!liveSlug(slug) || vote < 0) return json(res, 400, { error: "requête invalide" });
   const h = A.hmacId(`helpful:${ip}:${req.headers["user-agent"] || ""}`);
-  db.prepare("INSERT INTO helpful (h, slug, vote, comment, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(h, slug) DO UPDATE SET vote = excluded.vote, comment = CASE WHEN excluded.comment <> '' THEN excluded.comment ELSE comment END, created_at = excluded.created_at").run(h, slug, vote, comment, Date.now());
+  await db.prepare("INSERT INTO helpful (h, slug, vote, comment, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(h, slug) DO UPDATE SET vote = excluded.vote, comment = CASE WHEN excluded.comment <> '' THEN excluded.comment ELSE helpful.comment END, created_at = excluded.created_at").run(h, slug, vote, comment, Date.now());
   return json(res, 200, { ok: true });
 }
 
@@ -1858,13 +1897,13 @@ async function handleHelpful(req, res) {
 let viewsPurged = "";
 // Recherches sans résultat : terme normalisé + compteur par jour, sans adresse IP ni identifiant (aide à choisir les prochains sujets)
 // Articles les plus lus (période en cours vs précédente) et recherches sans résultat
-function statsExtra(period) {
+async function statsExtra(period) {
   const P = [7, 30, 90].includes(period) ? period : 30, ymd = (n) => new Date(Date.now() - n * 86400_000).toISOString().slice(0, 10);
-  const cur = db.prepare("SELECT slug, SUM(n) n FROM page_views WHERE day > ? GROUP BY slug ORDER BY n DESC LIMIT 10").all(ymd(P));
-  const prev = new Map(db.prepare("SELECT slug, SUM(n) n FROM page_views WHERE day > ? AND day <= ? GROUP BY slug").all(ymd(2 * P), ymd(P)).map((r) => [r.slug, r.n]));
+  const cur = await db.prepare("SELECT slug, SUM(n) n FROM page_views WHERE day > ? GROUP BY slug ORDER BY n DESC LIMIT 10").all(ymd(P));
+  const prev = new Map((await db.prepare("SELECT slug, SUM(n) n FROM page_views WHERE day > ? AND day <= ? GROUP BY slug").all(ymd(2 * P), ymd(P))).map((r) => [r.slug, r.n]));
   return {
     top: cur.map((r) => ({ slug: r.slug, title: readItem("post", r.slug)?.title || r.slug, n: r.n, prev: prev.get(r.slug) || 0 })),
-    miss: db.prepare("SELECT term, SUM(n) n FROM search_miss WHERE day > ? GROUP BY term ORDER BY n DESC, term LIMIT 15").all(ymd(P)),
+    miss: await db.prepare("SELECT term, SUM(n) n FROM search_miss WHERE day > ? GROUP BY term ORDER BY n DESC, term LIMIT 15").all(ymd(P)),
   };
 }
 async function handleMiss(req, res) {
@@ -1874,9 +1913,9 @@ async function handleMiss(req, res) {
   const term = String(b?.q || "").toLowerCase().replace(/\s+/g, " ").trim();
   if (term.length < 3 || term.length > 60 || /@|\d{6,}|https?:/.test(term) || /bot|crawl|spider|headless|curl|wget|python/i.test(String(req.headers["user-agent"] || "bot"))) { res.writeHead(204); return res.end(); }
   const day = todayParis();
-  if (db.prepare("SELECT COUNT(*) n FROM search_miss WHERE day = ?").get(day).n < 500)
-    db.prepare("INSERT INTO search_miss (term, day, n) VALUES (?, ?, 1) ON CONFLICT(term, day) DO UPDATE SET n = n + 1").run(term, day);
-  db.prepare("DELETE FROM search_miss WHERE day < ?").run(new Date(Date.now() - 90 * 86400_000).toISOString().slice(0, 10));
+  if ((await db.prepare("SELECT COUNT(*) n FROM search_miss WHERE day = ?").get(day)).n < 500)
+    await db.prepare("INSERT INTO search_miss (term, day, n) VALUES (?, ?, 1) ON CONFLICT(term, day) DO UPDATE SET n = search_miss.n + 1").run(term, day);
+  await db.prepare("DELETE FROM search_miss WHERE day < ?").run(new Date(Date.now() - 90 * 86400_000).toISOString().slice(0, 10));
   res.writeHead(204, { "cache-control": "no-store" }); return res.end();
 }
 async function handleView(req, res) {
@@ -1888,9 +1927,9 @@ async function handleView(req, res) {
   if (!liveSlug(slug)) return json(res, 404, { error: "inconnu" });
   if (!ua || /bot|crawl|spider|slurp|headless|lighthouse|curl|wget|python|preview/i.test(ua)) { res.writeHead(204); return res.end(); }
   const day = todayParis();
-  if (viewsPurged !== day) { db.prepare("DELETE FROM view_seen WHERE day < ?").run(day); viewsPurged = day; }
-  if (db.prepare("INSERT OR IGNORE INTO view_seen (h, slug, day) VALUES (?, ?, ?)").run(A.hmacId(`view:${day}:${ip}:${ua}`), slug, day).changes)
-    db.prepare("INSERT INTO page_views (slug, day, n) VALUES (?, ?, 1) ON CONFLICT(slug, day) DO UPDATE SET n = n + 1").run(slug, day);
+  if (viewsPurged !== day) { await db.prepare("DELETE FROM view_seen WHERE day < ?").run(day); viewsPurged = day; }
+  if ((await db.prepare("INSERT OR IGNORE INTO view_seen (h, slug, day) VALUES (?, ?, ?)").run(A.hmacId(`view:${day}:${ip}:${ua}`), slug, day)).changes)
+    await db.prepare("INSERT INTO page_views (slug, day, n) VALUES (?, ?, 1) ON CONFLICT(slug, day) DO UPDATE SET n = page_views.n + 1").run(slug, day);
   res.writeHead(204, { "cache-control": "no-store" }); return res.end();
 }
 
@@ -1906,8 +1945,8 @@ async function handleReviewNote(req, res) {
   if (!slug) return back("Ce lien de relecture n'est plus valide.", false);
   const body = String(f.body || "").replace(/\r\n/g, "\n").trim().slice(0, 2000), name = String(f.name || "").replace(/[\r\n]+/g, " ").trim().slice(0, 60) || "Relecteur";
   if (body.length < 3) return back("Écrivez une remarque.", false);
-  if (db.prepare("SELECT COUNT(*) n FROM review_notes WHERE slug = ? AND done = 0").get(slug).n >= 100) return back("Trop de remarques en attente sur cet article.", false);
-  db.prepare("INSERT INTO review_notes (slug, name, body, quote, created_at) VALUES (?, ?, ?, ?, ?)").run(slug, name, body, String(f.quote || "").replace(/\s+/g, " ").trim().slice(0, 300), now());
+  if ((await db.prepare("SELECT COUNT(*) n FROM review_notes WHERE slug = ? AND done = 0").get(slug)).n >= 100) return back("Trop de remarques en attente sur cet article.", false);
+  await db.prepare("INSERT INTO review_notes (slug, name, body, quote, created_at) VALUES (?, ?, ?, ?, ?)").run(slug, name, body, String(f.quote || "").replace(/\s+/g, " ").trim().slice(0, 300), now());
   if (!limited(`rvmail:${slug}`, 1, 600_000)) {
     const title = readItem("post", slug)?.title || slug;
     sendMail({ to: NOTIFY, subject: `Remarque de relecture : ${title.slice(0, 60)}`, ...T.renderMail({ preheader: body.slice(0, 100), title: "Nouvelle remarque de relecture", paragraphs: [`${name} a laissé une remarque sur « ${title} » :`, body.slice(0, 600)], button: { label: "Ouvrir l'article", url: `${SITE_URL}/admin/posts/${slug}` }, footer: "Vous recevez ce message car un lien de relecture est actif sur cet article." }) }).catch(() => {});
@@ -1959,8 +1998,8 @@ function cleanSite(sj) {
 }
 
 async function handleTransfer(req, res, sub) {
-  const s = gate(req, res); if (!s) return;
-  const ctx = { ...ctxOf(s), active: "transfer" };
+  const s = await gate(req, res); if (!s) return;
+  const ctx = { ...await ctxOf(s), active: "transfer" };
   if (!sub) return send(res, 200, V.transferPage({ ...ctx, msg: msgOf(req) }, { posts: listItems("post", { drafts: true }).length, pages: listItems("page", { drafts: true }).length, media: listMedia().length }));
   if (sub === "export") {
     const mediaBytes = (existsSync(MEDIA_DIR) ? readdirSync(MEDIA_DIR) : []).reduce((a, f) => a + (IMPORT_MEDIA_RE.test(f) ? statSync(join(MEDIA_DIR, f)).size : 0), 0);
@@ -1973,7 +2012,7 @@ async function handleTransfer(req, res, sub) {
     for (const f of ["site.json", "menu.json", "widgets.json", "albums.json", "media.json", "emails.json"]) if (existsSync(join(ROOT, "config", f))) add(`config/${f}`, readFileSync(join(ROOT, "config", f)));
     add("manifest.json", JSON.stringify({ format: 1, generator: "blog.example.com", date: new Date().toISOString(), site: SITE_URL, counts: { posts: entries.filter((e) => e.name.startsWith("posts/")).length, pages: entries.filter((e) => e.name.startsWith("pages/")).length, media: entries.filter((e) => e.name.startsWith("media/")).length } }, null, 2));
     const zip = writeZip(entries);
-    audit(s.user.id, "transfer_export", req, `${entries.length} fichiers, ${zip.length} octets`);
+    await audit(s.user.id, "transfer_export", req, `${entries.length} fichiers, ${zip.length} octets`);
     res.writeHead(200, { ...head(), "content-type": "application/zip", "content-disposition": `attachment; filename="blog-export-${todayParis()}.zip"`, "content-length": zip.length, "cache-control": "no-store" });
     return res.end(zip);
   }
@@ -2042,7 +2081,7 @@ async function handleTransfer(req, res, sub) {
       if (wj && Array.isArray(wj.widgets)) { writeJson("widgets.json", { widgets: wj.widgets.filter((w) => w && WIDGET_TYPES.includes(w.type) && typeof w.id === "string").slice(0, 40), archivesPage: wj.archivesPage === "year" ? "year" : "month" }); rep.config++; }
     }
   } catch (x) { err(`configuration : ${String(x.message).slice(0, 80)}`); }
-  audit(s.user.id, "transfer_import", req, `${rep.posts} articles, ${rep.pages} pages, ${rep.media} images, ${rep.config} réglages, ${rep.skipped} ignorés${replace ? " (remplacement)" : ""}`);
+  await audit(s.user.id, "transfer_import", req, `${rep.posts} articles, ${rep.pages} pages, ${rep.media} images, ${rep.config} réglages, ${rep.skipped} ignorés${replace ? " (remplacement)" : ""}`);
   await rebuild();
   return json(res, 200, { ok: true, report: rep });
 }
@@ -2053,8 +2092,8 @@ async function route(req, res) {
   const url = new URL(req.url, "http://x"), path = url.pathname.replace(/\/+$/, "") || "/", method = req.method;
   let m;
   if (method === "GET" && path === "/api/health") return json(res, 200, { ok: true });
-  if (method === "GET" && path === "/api/go") return handleGo(req, res, url);
-  if (method === "GET" && path === "/api/o") return handleOpen(req, res, url);
+  if (method === "GET" && path === "/api/go") return await handleGo(req, res, url);
+  if (method === "GET" && path === "/api/o") return await handleOpen(req, res, url);
   if (path === "/api/react" && (method === "GET" || method === "POST")) return handleReact(req, res, url);
   if (path === "/api/aff" && method === "POST") return handleAffClick(req, res);
   if (path === "/api/v" && method === "POST") return handleView(req, res);
@@ -2064,12 +2103,12 @@ async function route(req, res) {
   if (method === "POST" && path === "/api/comments") return handlePublicComment(req, res);
   if ((method === "GET" || method === "POST") && path === "/api/moderate") return handleModerate(req, res, url);
   if (method === "POST" && path === "/api/subscribe") return handleSubscribe(req, res);
-  if (method === "GET" && path === "/api/confirm") return handleConfirm(req, res, url);
-  if (path === "/api/unsubscribe") return handleUnsubscribe(req, res, url, method === "POST" ? await form(req, 1_000) : null);
+  if (method === "GET" && path === "/api/confirm") return await handleConfirm(req, res, url);
+  if (path === "/api/unsubscribe") return await handleUnsubscribe(req, res, url, method === "POST" ? await form(req, 1_000) : null);
   if (method === "GET" && path === "/api/stop-notify") {
     const id = Number(url.searchParams.get("c")), t = String(url.searchParams.get("t") || "");
     if (!id || !A.safeEqual(stopToken(id), t)) return send(res, 400, V.simplePage("Lien invalide", "Ce lien n'est pas valide.", ["/", "Retour"]));
-    db.prepare("UPDATE comments SET notify = 0 WHERE id = ?").run(id);
+    await db.prepare("UPDATE comments SET notify = 0 WHERE id = ?").run(id);
     return send(res, 200, V.simplePage("C'est noté", "Vous ne recevrez plus de notification pour ce commentaire.", ["/", "Retour au blog"]));
   }
   if (!path.startsWith("/admin")) return send(res, 404, V.simplePage("Introuvable", "Page inconnue."));
@@ -2080,24 +2119,24 @@ async function route(req, res) {
   if (!["GET", "POST"].includes(method)) return send(res, 405, "");
   if (method === "POST" && !originOk(req)) return send(res, 403, V.simplePage("Requête refusée", "Origine non autorisée.", ["/admin", "Retour"]));
 
-  if (path === "/admin") { const s = getSession(req); return redirect(res, s?.stage === "ok" ? "/admin/dashboard" : "/admin/login"); }
+  if (path === "/admin") { const s = await getSession(req); return redirect(res, s?.stage === "ok" ? "/admin/dashboard" : "/admin/login"); }
   // Passkeys : connexion (sans session) et gestion (session vérifiée dans le gestionnaire)
   if (path.startsWith("/admin/passkey/")) return handlePasskey(req, res, path.slice(15));
   // Contrôle d'accès par rôle : un éditeur ou un modérateur n'atteint que ses zones
   if (!["login", "mfa", "forgot", "reset", "password", "logout", "assets"].includes(path.split("/")[2] || "")) {
-    const ss = getSession(req);
+    const ss = await getSession(req);
     if (ss?.stage === "ok" && !canArea(ss.user, path.split("/")[2] || "")) {
-      audit(ss.user.id, "access_denied", req, path.slice(0, 120));
+      await audit(ss.user.id, "access_denied", req, path.slice(0, 120));
       return send(res, 403, V.simplePage("Accès refusé", "Votre rôle ne donne pas accès à cette section.", ["/admin/dashboard", "Retour à l'accueil"]));
     }
   }
   if (path === "/admin/dashboard" && method === "GET") return handleDashboard(req, res);
   if (path === "/admin/system" && method === "GET") return handleSystem(req, res);
   if (path === "/admin/system/linkcheck" && method === "POST") { // contrôle des liens externes à la demande (résultat sur cette même page)
-    const s = gate(req, res); if (!s) return;
+    const s = await gate(req, res); if (!s) return;
     if (s.user.role !== "admin") return text(res, 403, "Réservé aux administrateurs");
     if (!csrfOk(req, s, await form(req, 1_000))) return badCsrf(res, "/admin/system");
-    audit(s.user.id, "linkcheck_started", req, "");
+    await audit(s.user.id, "linkcheck_started", req, "");
     runLinkCheck(true); // en arrière-plan
     return redirect(res, "/admin/system?m=linkcheck");
   }
@@ -2106,8 +2145,8 @@ async function route(req, res) {
   if (path === "/admin/search" && method === "GET") return handleSearch(req, res);
   if (path === "/admin/login") {
     if (method === "POST") return handleLogin(req, res);
-    const s = getSession(req); if (s?.stage === "ok") return redirect(res, "/admin/posts");
-    return send(res, 200, loginPage(null, V.MESSAGES[url.searchParams.get("m")] ? url.searchParams.get("m") : undefined));
+    const s = await getSession(req); if (s?.stage === "ok") return redirect(res, "/admin/posts");
+    return send(res, 200, await loginPage(null, V.MESSAGES[url.searchParams.get("m")] ? url.searchParams.get("m") : undefined));
   }
   if (path === "/admin/mfa") return handleMfa(req, res);
   if (path === "/admin/mfa/setup") return handleMfaSetup(req, res);
@@ -2115,15 +2154,15 @@ async function route(req, res) {
   if (path === "/admin/reset") return handleReset(req, res, url);
   if (path === "/admin/password") return handlePassword(req, res);
   if (path === "/admin/logout" && method === "POST") {
-    const s = getSession(req);
-    if (s && csrfOk(req, s, await form(req, 1_000))) { audit(s.user.id, "logout", req); dropSession(req); }
+    const s = await getSession(req);
+    if (s && csrfOk(req, s, await form(req, 1_000))) { await audit(s.user.id, "logout", req); await dropSession(req); }
     return redirect(res, "/admin/login", { "set-cookie": cookie("", 0) });
   }
   if (method === "GET" && (m = path.match(/^\/admin\/(post|page)s\/([a-z0-9-]+)\/diff$/))) {
-    const s = gate(req, res); if (!s) return;
+    const s = await gate(req, res); if (!s) return;
     const ts = String(url.searchParams.get("v") || ""), old = readVersion(m[1], m[2], ts), cur = rawFile(m[1], m[2]);
     if (old === null || cur === null) return send(res, 404, V.simplePage("Introuvable", "Version inconnue.", ["/admin/" + m[1] + "s", "Retour"]));
-    return send(res, 200, V.diffPage(ctxOf(s), m[1], m[2], ts, lineDiff(old, cur)));
+    return send(res, 200, V.diffPage(await ctxOf(s), m[1], m[2], ts, lineDiff(old, cur)));
   }
   if ((m = path.match(/^\/admin\/(post|page)s(?:\/([a-z0-9-]+))?(?:\/(delete|duplicate|export|relecture|notes|translate))?$/))) return handleContent(req, res, m[1], m[2], m[3]);
   if (path === "/admin/feedback" && method === "GET") return handleFeedback(req, res);
@@ -2167,18 +2206,18 @@ async function route(req, res) {
   if (path === "/admin/waf" || path.startsWith("/admin/waf/")) return wafAdmin(req, res, path);
   if (path === "/admin/monetisation" || path.startsWith("/admin/monetisation/")) return affAdmin(req, res, path);
   if (path === "/admin/quality/fix" && method === "POST") {
-    const s = gate(req, res); if (!s) return;
+    const s = await gate(req, res); if (!s) return;
     const f = await form(req, 1_000);
     if (!csrfOk(req, s, f)) return badCsrf(res, "/admin/quality");
     await autoFix(s.user.id, req, f.slug && SLUG_RE.test(String(f.slug)) && ["post", "page"].includes(f.kind) ? { kind: f.kind, slug: String(f.slug) } : null);
     return redirect(res, "/admin/quality?m=fixed");
   }
   if (path === "/admin/stats" || path === "/admin/quality") {
-    const s = gate(req, res); if (!s) return;
+    const s = await gate(req, res); if (!s) return;
     const read = (n) => { try { return JSON.parse(readFileSync(join(DATA, n), "utf8")); } catch { return null; } };
     return path === "/admin/stats"
-      ? send(res, 200, V.statsPage({ ...ctxOf(s), active: "stats" }, read("stats.json"), Number(new URL(req.url, "http://x").searchParams.get("d")) || 30, statsExtra(Number(new URL(req.url, "http://x").searchParams.get("d")) || 30)))
-      : send(res, 200, V.qualityPage({ ...ctxOf(s), active: "quality", msg: msgOf(req), linkCheck: getSite().linkCheck === true }, read("lint.json"), read("quality-fix.json"), read("linkcheck.json")));
+      ? send(res, 200, V.statsPage({ ...await ctxOf(s), active: "stats" }, read("stats.json"), Number(new URL(req.url, "http://x").searchParams.get("d")) || 30, await statsExtra(Number(new URL(req.url, "http://x").searchParams.get("d")) || 30)))
+      : send(res, 200, V.qualityPage({ ...await ctxOf(s), active: "quality", msg: msgOf(req), linkCheck: getSite().linkCheck === true }, read("lint.json"), read("quality-fix.json"), read("linkcheck.json")));
   }
   if (path === "/admin/audit") return handleAudit(req, res);
   if ((m = path.match(/^\/admin\/users(?:\/(\d+)\/(role|delete|reset|sessions))?$/))) return handleUsers(req, res, m[1], m[2]);
@@ -2186,30 +2225,30 @@ async function route(req, res) {
   if (path === "/admin/transfer/export" && method === "GET") return handleTransfer(req, res, "export");
   if (path === "/admin/transfer/import" && method === "POST") return handleTransfer(req, res, "import");
   if (path === "/admin/draft") { // copie de sécurité côté serveur du texte en cours d'édition (supprimée à l'enregistrement)
-    const s = gate(req, res); if (!s) return;
+    const s = await gate(req, res); if (!s) return;
     const okKey = (k) => /^(post|page):[a-z0-9-]{1,80}$/.test(k);
     if (method === "GET") {
       const k = String(new URL(req.url, "http://x").searchParams.get("key") || "");
-      const d = okKey(k) ? db.prepare("SELECT title, body, updated FROM drafts WHERE user_id = ? AND key = ?").get(s.user.id, k) : null;
+      const d = okKey(k) ? (await db.prepare("SELECT title, body, updated FROM drafts WHERE user_id = ? AND \"key\" = ?").get(s.user.id, k)) : null;
       return json(res, 200, d || {});
     }
     if (method === "POST") {
       if (!csrfOk(req, s, null)) return json(res, 403, { error: "csrf" });
       let b; try { b = JSON.parse((await readBody(req, 400_000)).toString("utf8")); } catch { return json(res, 400, { error: "invalide" }); }
       if (!okKey(String(b?.key))) return json(res, 400, { error: "clé invalide" });
-      db.prepare("INSERT INTO drafts (user_id, key, title, body, updated) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET title = excluded.title, body = excluded.body, updated = excluded.updated").run(s.user.id, b.key, String(b.title || "").slice(0, 200), String(b.body || "").slice(0, 200_000), Date.now());
+      await db.prepare("INSERT INTO drafts (user_id, \"key\", title, body, updated) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, \"key\") DO UPDATE SET title = excluded.title, body = excluded.body, updated = excluded.updated").run(s.user.id, b.key, String(b.title || "").slice(0, 200), String(b.body || "").slice(0, 200_000), Date.now());
       return json(res, 200, { ok: true });
     }
   }
   if (path === "/admin/preview" && method === "POST") {
-    const s = gate(req, res); if (!s) return;
+    const s = await gate(req, res); if (!s) return;
     if (!csrfOk(req, s, null)) return json(res, 403, { error: "csrf" });
     return json(res, 200, { html: markdown(expandBlocks((await readBody(req, 200_000)).toString("utf8"))) });
   }
   if (path === "/admin/publish" && method === "POST") {
-    const s = gate(req, res); if (!s) return;
+    const s = await gate(req, res); if (!s) return;
     if (!csrfOk(req, s, await form(req, 1_000))) return badCsrf(res);
-    const r = await rebuild(); audit(s.user.id, r.ok ? "publish" : "publish_fail", req, r.out || "");
+    const r = await rebuild(); await audit(s.user.id, r.ok ? "publish" : "publish_fail", req, r.out || "");
     return r.ok ? redirect(res, "/admin/posts?m=published") : send(res, 500, V.simplePage("Échec de la publication", r.out || "Voir les journaux.", ["/admin/posts", "Retour"]));
   }
   send(res, 404, V.simplePage("Introuvable", "Page inconnue.", ["/admin", "Retour"]));
@@ -2236,10 +2275,10 @@ setInterval(() => affCycle().then((r) => r && rebuild()).catch((e) => console.er
 setInterval(() => { try { const r = affReport(); if (r) sendMail({ to: NOTIFY, subject: "Monétisation : rapport hebdomadaire", ...T.renderMail({ preheader: `${r.clicks} clic(s) cette semaine`, title: "Rapport hebdomadaire de monétisation", paragraphs: [`${r.clicks} clic(s) sur les encarts ces 7 derniers jours.`, `${r.active} recommandation(s) active(s), dont ${r.prods} produit(s) réel(s) (mode : ${r.mode === "api" ? "Creators API" : "recherches"}).`, r.top.length ? "Les plus cliquées : " + r.top.map((t) => `${t.title} (${t.n})`).join(", ") + "." : "Aucun clic cette semaine."], button: { label: "Ouvrir la monétisation", url: `${SITE_URL}/admin/monetisation` }, footer: "Rapport automatique, désactivable dans Monétisation → Automatisation." }) }).catch(() => {}); } catch (e) { console.error("[aff-report]", e.message); } }, 6 * 3600_000).unref();
 // WAF : expiration des bannissements et bannissement automatique (toutes les minutes)
 setInterval(() => { try { const t = wafTick(); if (t.changed) wafWrite(); const a = wafAlert(t); if (a) sendMail({ to: NOTIFY, subject: a.subject, ...T.renderMail({ preheader: a.lines[0], title: "Alerte du WAF", paragraphs: a.lines, button: { label: "Ouvrir le WAF", url: `${SITE_URL}/admin/waf/events` }, footer: "Alerte automatique (une par heure au maximum), réglable dans WAF → Règles." }) }).catch(() => {}); } catch (e) { console.error("[waf]", e.message); } }, 60_000).unref();
-setInterval(startDueIssue, 60_000).unref();
+setInterval(safe("issue", startDueIssue), 60_000).unref();
 setTimeout(() => staleReminder().catch(() => {}), 10 * 60_000).unref(); setInterval(() => staleReminder().catch(() => {}), 6 * 3600_000).unref();
-setInterval(autoNewsletter, 60_000).unref();
-setTimeout(autoSocial, 20_000).unref(); setInterval(autoSocial, 120_000).unref();
+setInterval(safe("newsletter", autoNewsletter), 60_000).unref();
+setTimeout(safe("social", autoSocial), 20_000).unref(); setInterval(safe("social", autoSocial), 120_000).unref();
 if (SITE_URL.startsWith("https://")) { setTimeout(() => { if (linkDue()) runLinkCheck(); }, 5 * 60_000).unref(); setInterval(() => { if (linkDue()) runLinkCheck(); }, 3600_000).unref(); }
 // Alertes de santé par e-mail (au plus une fois par jour et par problème) : sauvegarde ancienne, disque presque plein, certificat proche de l'échéance.
 const alerted = new Set();
@@ -2271,16 +2310,16 @@ setInterval(() => {
     if (due.length) rebuild().then(() => console.log("[sched] publié :", due.map((p) => p.slug).join(", ")));
   } catch (e) { console.error("[sched]", e.message); }
 }, 30_000).unref();
-setInterval(() => {
-  db.prepare("DELETE FROM sessions WHERE expires < ?").run(now());
-  db.prepare("DELETE FROM resets WHERE expires < ? OR used = 1").run(now());
-  db.prepare("DELETE FROM audit WHERE ts < ?").run(now() - 400 * 86400);
+setInterval(safe("cleanup", async () => {
+  await db.prepare("DELETE FROM sessions WHERE expires < ?").run(now());
+  await db.prepare("DELETE FROM resets WHERE expires < ? OR used = 1").run(now());
+  await db.prepare("DELETE FROM audit WHERE ts < ?").run(now() - 400 * 86400);
   for (const [k, c] of pkChallenges) if (c.exp < Date.now()) pkChallenges.delete(k);
-  db.prepare("DELETE FROM subscribers WHERE status = 'pending' AND created_at < ?").run(now() - 7 * 86400);
+  await db.prepare("DELETE FROM subscribers WHERE status = 'pending' AND created_at < ?").run(now() - 7 * 86400);
   sweep(hits, 3600_000); sweep(fails, 3600_000);   // purge sélective : un clear() remettait toutes les limites à zéro chaque heure
-  try { db.exec("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);"); } catch { /* base occupée : on réessaiera */ }
-}, 3600_000).unref();
-for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(() => { db.close(); process.exit(0); }));
+  try { await db.maintain(); } catch { /* base occupée : on réessaiera */ }
+}), 3600_000).unref();
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await db.close(); process.exit(0); }));
 
 // ---------- Sauvegardes : alerte e-mail en cas d'échec (une fois par exécution) ; CDN : actualisation hebdomadaire des plages officielles ----------
 const alertedFile = join(DATA, "backup-alerted.txt");

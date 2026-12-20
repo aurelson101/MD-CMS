@@ -1,13 +1,13 @@
 // Tests Sécurité de l'administration : adresse personnalisée (entrée, réécriture des réponses), snippet nginx, validateur root, restriction par IP.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, symlinkSync } from "node:fs";
+import { realpathSync, mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import http from "node:http";
 
-const dir = mkdtempSync(join(tmpdir(), "sec-test-"));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "sec-test-")));
 Object.assign(process.env, { DATA_DIR: dir, APP_KEY: "ab".repeat(32), SECURITY_CONFIG_FILE: join(dir, "security.json"), WAF_CONFIG_FILE: join(dir, "waf.json"), LANG_CONFIG_FILE: join(dir, "lang.json") });
 const A = await import("../server/adminpath.mjs");
 

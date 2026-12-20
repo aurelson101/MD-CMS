@@ -1,14 +1,16 @@
-// Stockage SQLite (même base que le blog, tables aff_*). Utilisable par build.mjs et par le serveur.
+// Stockage SQLite des tables aff_* (cache de recommandations, clics, journal) : lu de façon synchrone par build.mjs.
+// En mode SQLite (défaut) c'est la base du blog ; avec DATABASE_URL (PostgreSQL / MySQL) ce module reste sur un petit fichier local dédié, affiliate.db.
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DATA } from "../lib/config.mjs";
+import { dbConfig } from "../server/db.mjs";
 
 let db;
 export function affDb() {
   if (db) return db;
   mkdirSync(DATA, { recursive: true });
-  db = new DatabaseSync(join(DATA, "blog.db"));
+  db = new DatabaseSync(join(DATA, dbConfig().dialect === "sqlite" ? "blog.db" : "affiliate.db"));
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
   db.exec(`
 CREATE TABLE IF NOT EXISTS aff_items (

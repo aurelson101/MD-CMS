@@ -1,5 +1,7 @@
 // Moteur de sauvegarde : jeu local (base + contenu + secrets), contrôles d'intégrité, envoi chiffré vers les destinations, rétention, statut.
 import { DatabaseSync } from "node:sqlite";
+import { dumpDatabase, verifyDumpFile } from "../server/dbdump.mjs";
+import { dbConfig } from "../server/db.mjs";
 import { mkdirSync, chmodSync, readdirSync, rmSync, existsSync, statSync, readFileSync, writeFileSync, renameSync, openSync, closeSync, writeSync, constants } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, scryptSync, createCipheriv, createDecipheriv } from "node:crypto";
@@ -46,14 +48,26 @@ export function createLocalSet(stamp = new Date().toISOString().slice(0, 10)) {
   mkdirSync(DIR, { recursive: true, mode: 0o700 });
   const db = join(DIR, `blog-${stamp}.db`), tar = join(DIR, `content-${stamp}.tar.gz`), ext = join(DIR, `extras-${stamp}.tar.gz`), man = join(DIR, `manifest-${stamp}.json`);
   rmSync(db, { force: true });
-  const src = new DatabaseSync(join(DATA, "blog.db")); try { src.prepare("VACUUM INTO ?").run(db); } finally { src.close(); }
-  const chk = new DatabaseSync(db); let integ; try { integ = chk.prepare("PRAGMA integrity_check").get().integrity_check; } finally { chk.close(); }
-  if (integ !== "ok") { rmSync(db, { force: true }); throw new Error("La copie de la base est corrompue (integrity_check : " + integ + ")."); }
+  const dumped = dumpDatabase(db);   // SQLite : VACUUM INTO + integrity_check ; PostgreSQL / MySQL : pg_dump / mysqldump (vérifié avant de continuer)
+  const integ = dumped.integrity;
+  if (!dumped.ok) { rmSync(db, { force: true }); throw new Error("La copie de la base est corrompue (" + (dumped.detail || integ) + ")."); }
   execFileSync("tar", ["czf", tar, "-C", ROOT, ...["posts", "pages", "media", "files", "config"].filter((p) => existsSync(join(ROOT, p)))]);
   execFileSync("tar", ["tzf", tar], { stdio: "ignore" });
   const extra = ["secrets.json", "affiliate-secrets.json", "edge-secrets.json", "waf/lists.json"].filter((p) => existsSync(join(DATA, p)));
-  if (extra.length) { execFileSync("tar", ["czf", ext, "-C", DATA, ...extra]); execFileSync("tar", ["tzf", ext], { stdio: "ignore" }); }
-  const files = [db, tar, ...(extra.length ? [ext] : [])];
+  // Avec PostgreSQL / MySQL, le module de monétisation garde son propre petit fichier SQLite : copie cohérente jointe aux extras.
+  let affSnap = null;
+  if (dbConfig().dialect !== "sqlite" && existsSync(join(DATA, "affiliate.db"))) {
+    affSnap = join(DIR, `.aff-${stamp}.db`); rmSync(affSnap, { force: true });
+    const a = new DatabaseSync(join(DATA, "affiliate.db")); try { a.prepare("VACUUM INTO ?").run(affSnap); } finally { a.close(); }
+  }
+  if (extra.length || affSnap) {
+    const stage = join(DIR, `.stage-${stamp}`); rmSync(stage, { recursive: true, force: true }); mkdirSync(stage, { mode: 0o700 });
+    try {
+      if (affSnap) renameSync(affSnap, join(stage, "affiliate.db"));
+      execFileSync("tar", ["czf", ext, "-C", DATA, ...extra, "-C", stage, ...(affSnap ? ["affiliate.db"] : [])]); execFileSync("tar", ["tzf", ext], { stdio: "ignore" });
+    } finally { rmSync(stage, { recursive: true, force: true }); }
+  }
+  const files = [db, tar, ...(extra.length || affSnap ? [ext] : [])];
   writeJson(man, { date: stamp, created: new Date().toISOString(), integrity: integ, files: files.map((f) => ({ name: f.split("/").pop(), size: statSync(f).size, sha256: sha(f) })) });
   for (const f of [...files, man]) chmodSync(f, 0o600);
   return { date: stamp, files: [...files, man].map((f) => ({ name: f.split("/").pop(), path: f, size: statSync(f).size })) };
@@ -137,9 +151,9 @@ export async function verifyRestore(target) {
     }
     const want = man?.files?.find((f) => f.name.startsWith("blog-"))?.sha256;
     if (want && want !== sha(dbPath)) throw new Error("Empreinte SHA-256 différente de celle du manifeste : fichier altéré ou incomplet.");
-    const db = new DatabaseSync(dbPath, { readOnly: true }); let integ, tables; try { integ = db.prepare("PRAGMA integrity_check").get().integrity_check; tables = db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table'").get().n; } finally { db.close(); }
-    if (integ !== "ok") throw new Error("integrity_check : " + integ);
-    return { ok: true, msg: `Restauration vérifiée : base lisible (${tables} tables, integrity_check ok)${want ? ", empreinte conforme" : ", sans manifeste"}.`, date: man?.date };
+    const v = verifyDumpFile(dbPath);   // fichier SQLite (integrity_check) ou export SQL de PostgreSQL / MySQL (fin de fichier, tables)
+    if (!v.ok) throw new Error(v.kind === "sqlite" ? "integrity_check : " + v.integrity : "export SQL : " + v.detail);
+    return { ok: true, msg: `Restauration vérifiée : base lisible (${v.tables} tables, ${v.kind === "sqlite" ? "integrity_check ok" : "export SQL complet"})${want ? ", empreinte conforme" : ", sans manifeste"}.`, date: man?.date };
   } catch (e) { return { ok: false, msg: String(e.message).slice(0, 240) }; }
   finally { rmSync(tmp, { recursive: true, force: true }); }
 }

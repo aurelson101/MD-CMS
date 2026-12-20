@@ -4,6 +4,7 @@
 
 - **Statique pour les lecteurs** : HTML pré-généré, pré-compressé, publié de façon atomique. Rien à exploiter côté public hormis quelques API bornées (commentaires, newsletter, réactions).
 - **Trois dépendances seulement** : `nodemailer`, `qrcode-generator`, `sharp`. Le reste (SQLite, chiffrement, TOTP, WebAuthn, ZIP, CBOR, coloration, Mermaid) repose sur Node ou sur du code maison relu.
+- **Base SQLite par défaut, PostgreSQL ou MySQL/MariaDB en option** : une variable (`DATABASE_URL`) suffit, avec script de migration et sauvegardes adaptées. Voir [docs/BASE-DE-DONNEES.md](docs/BASE-DE-DONNEES.md).
 - **Vos contenus restent des fichiers** : articles et pages en Markdown dans `posts/` et `pages/`, réglages en JSON dans `config/`. Versionnables, lisibles, portables.
 
 > Projet en français (interface, documentation, commentaires du code). L'interface publique du blog peut être traduite (voir [docs/LANGUES-SECURITE.md](docs/LANGUES-SECURITE.md)).
@@ -46,7 +47,7 @@ flowchart LR
   A[Administrateur] -->|HTTPS /admin| N
   N -->|fichiers| D[(dist/ statique)]
   N -->|/admin, /api| S[Serveur Node 127.0.0.1]
-  S --> DB[(SQLite)]
+  S --> DB[(SQLite · PostgreSQL · MySQL)]
   S -->|écrit| MD[posts/ pages/ config/]
   S -->|lance| B[build.mjs]
   MD --> B -->|bascule atomique| D
@@ -56,7 +57,7 @@ Détails : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Démarrage rapide (local)
 
-Prérequis : **Node.js 22.13 ou plus** (pour `node:sqlite`).
+Prérequis : **Node.js 22.13 ou plus** (pour `node:sqlite`). Aucune base à installer : SQLite est le défaut ([PostgreSQL / MySQL en option](docs/BASE-DE-DONNEES.md)).
 
 ```sh
 git clone https://github.com/aurelson101/MD-CMS.git && cd MD-CMS
