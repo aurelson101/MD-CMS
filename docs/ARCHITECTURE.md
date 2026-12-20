@@ -129,6 +129,8 @@ flowchart TD
 - **SSRF** : l'import d'images et le contrôle des liens n'acceptent que HTTPS port 443 et vérifient l'adresse **au moment de la connexion** (donc après redirection ou changement de DNS), y compris les adresses privées emballées en IPv6 (`::ffff:7f00:1`, NAT64, 6to4, Teredo).
 - **Images** : type vérifié par les octets (pas par l'extension), 40 mégapixels maximum ; médiathèque, logo et avatar sont réencodés, ce qui supprime EXIF et GPS.
 - **Passkeys** : défi à usage unique (5 min, plafonné en mémoire), vérification utilisateur obligatoire, origine, RP ID et type d'opération contrôlés, compteur de signatures mis à jour de façon conditionnelle.
+- **Liens d'e-mail** : le lien de désinscription n'agit pas à l'ouverture (les filtres antivirus suivent les liens) mais affiche une confirmation ; seul le POST désinscrit, y compris le « un clic » des clients mail (RFC 8058). La modération par e-mail fonctionne de la même façon.
+- **Contrôle d'accès** : liste blanche par zone et par rôle, refus par défaut, tentative journalisée (`access_denied`), testée en lecture et en écriture pour l'éditeur et le modérateur.
 - **Processus** : chaque unité systemd tourne sans privilège (`NoNewPrivileges`, `ProtectSystem=strict`, `PrivateDevices`, `RestrictSUIDSGID`, familles d'adresses restreintes).
 
 ### Rôles

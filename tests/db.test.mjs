@@ -249,6 +249,30 @@ for (const [dialect, url] of DIALECTS) {
     const resets = await Promise.all(Array.from({ length: 4 }, (_, i) => fetch(site + "/admin/reset", { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", origin: site, "x-real-ip": `10.8.8.${i}` }, body: new URLSearchParams({ token: resetTok, password: "Un-mot-de-passe-solide-" + i, password2: "Un-mot-de-passe-solide-" + i }).toString() })));
     assert.equal(resets.filter((x) => x.status === 303).length, 1, "un seul lien de réinitialisation accepté : " + resets.map((x) => x.status).join(" "));
 
+    // Rôles : un éditeur et un modérateur n'atteignent que leurs zones (refus par défaut, journalisé)
+    const asRole = async (role) => {
+      const id = (await db.run("INSERT INTO users (email, name, pw_hash, must_change, totp_enabled, created_at, role) VALUES (?, ?, 'x', 0, 1, ?, ?)", `${role}@example.com`, role, now, role)).lastInsertRowid, tk = A.randomToken();
+      await db.run("INSERT INTO sessions (id, user_id, stage, csrf, created, expires) VALUES (?, ?, 'ok', 'c', ?, ?)", A.sha256(tk), id, now, now + 3600);
+      return (p, o = {}) => fetch(site + p, { method: o.method || "GET", redirect: "manual", headers: { cookie: `__Host-sid=${tk}`, "x-csrf": "c", origin: site, "x-real-ip": "10.6.6.6", ...(o.body ? { "content-type": "application/x-www-form-urlencoded" } : {}) }, body: o.body });
+    };
+    const editor = await asRole("editor"), moderator = await asRole("moderator");
+    for (const p of ["/admin/users", "/admin/settings", "/admin/system", "/admin/audit", "/admin/comments", "/admin/newsletter", "/admin/securite", "/admin/sauvegardes", "/admin/waf", "/admin/transfer"]) assert.equal((await editor(p)).status, 403, `éditeur ${p}`);
+    for (const p of ["/admin/users", "/admin/settings", "/admin/system", "/admin/audit", "/admin/posts", "/admin/media", "/admin/newsletter", "/admin/securite", "/admin/sauvegardes", "/admin/transfer"]) assert.equal((await moderator(p)).status, 403, `modérateur ${p}`);
+    assert.equal((await editor("/admin/users/1/delete", { method: "POST", body: "_csrf=c" })).status, 403);       // aussi en écriture
+    assert.equal((await editor("/admin/posts")).status, 200); assert.equal((await moderator("/admin/comments")).status, 200);
+    assert.ok((await db.get("SELECT COUNT(*) n FROM audit WHERE event = 'access_denied'")).n >= 10);
+    assert.equal((await db.get("SELECT COUNT(*) n FROM users")).n >= 4, true);
+
+    // Désinscription : le lien de l'e-mail n'agit pas à l'ouverture (filtres antivirus), seul le POST désinscrit (aussi le « un clic » des clients mail)
+    const mail = "lecteur@example.com", tok = A.hmacId(`unsub:${mail}`).slice(0, 32), q = `/api/unsubscribe?e=${encodeURIComponent(mail)}&t=${tok}`;
+    await db.run("INSERT INTO subscribers (email, status, created_at) VALUES (?, 'active', ?)", mail, now);
+    r = await req(q); assert.equal(r.status, 200); assert.match(await r.text(), /Confirmer la désinscription/);
+    assert.equal((await db.get("SELECT COUNT(*) n FROM subscribers WHERE email = ?", mail)).n, 1, "un GET ne doit pas désinscrire");
+    assert.equal((await req("/api/unsubscribe?e=" + encodeURIComponent(mail) + "&t=faux", { method: "POST", body: { x: "1" } })).status, 400);
+    assert.equal((await db.get("SELECT COUNT(*) n FROM subscribers WHERE email = ?", mail)).n, 1);
+    r = await req(q, { method: "POST", body: { "List-Unsubscribe": "One-Click" } }); assert.equal(r.status, 200);
+    assert.equal((await db.get("SELECT COUNT(*) n FROM subscribers WHERE email = ?", mail)).n, 0);
+
     assert.doesNotMatch(log, /\[err\]|unhandledRejection/, log);
   });
 }

@@ -1404,6 +1404,7 @@ async function handleConfirm(req, res, url) {
 async function handleUnsubscribe(req, res, url, f) {
   const email = String(url.searchParams.get("e") || f?.e || "").toLowerCase(), t = String(url.searchParams.get("t") || f?.t || "");
   if (!email || !A.safeEqual(unsubToken(email), t)) return send(res, 400, V.simplePage("Lien invalide", "Ce lien de désinscription est invalide.", ["/", "Retour"]));
+  if (req.method !== "POST") return send(res, 200, V.unsubscribePage(email, t));   // un simple clic (ou le filtre d'un antivirus) ne désinscrit pas
   await db.prepare("DELETE FROM subscribers WHERE email = ?").run(email);
   await audit(null, "newsletter_unsubscribe", req, "");
   send(res, 200, V.simplePage("Désinscription effectuée", "Votre adresse a été supprimée de la liste.", ["/", "Retour au blog"]));
@@ -1917,6 +1918,7 @@ async function statsExtra(period) {
     miss: await db.prepare("SELECT term, SUM(n) n FROM search_miss WHERE day > ? GROUP BY term ORDER BY n DESC, term LIMIT 15").all(ymd(P)),
   };
 }
+let missPurged = "";
 async function handleMiss(req, res) {
   if (!String(req.headers["content-type"] || "").startsWith("application/json") || String(req.headers.origin || SITE_URL) !== SITE_URL) return json(res, 400, { error: "requête refusée" });
   if (limited(`sm:${clientIp(req)}`, 60, 3600_000)) return json(res, 429, { error: "limite" });
@@ -1926,7 +1928,7 @@ async function handleMiss(req, res) {
   const day = todayParis();
   if ((await db.prepare("SELECT COUNT(*) n FROM search_miss WHERE day = ?").get(day)).n < 500)
     await db.prepare("INSERT INTO search_miss (term, day, n) VALUES (?, ?, 1) ON CONFLICT(term, day) DO UPDATE SET n = search_miss.n + 1").run(term, day);
-  await db.prepare("DELETE FROM search_miss WHERE day < ?").run(new Date(Date.now() - 90 * 86400_000).toISOString().slice(0, 10));
+  if (missPurged !== day) { missPurged = day; await db.prepare("DELETE FROM search_miss WHERE day < ?").run(new Date(Date.now() - 90 * 86400_000).toISOString().slice(0, 10)); }
   res.writeHead(204, { "cache-control": "no-store" }); return res.end();
 }
 async function handleView(req, res) {
@@ -2102,7 +2104,10 @@ const ASSETS = { "admin.css": "text/css; charset=utf-8", "admin.js": "text/javas
 async function route(req, res) {
   const url = new URL(req.url, "http://x"), path = url.pathname.replace(/\/+$/, "") || "/", method = req.method;
   let m;
-  if (method === "GET" && path === "/api/health") return json(res, 200, { ok: true });
+  if (method === "GET" && path === "/api/health") {   // vérifie aussi la base : une supervision détecte une panne PostgreSQL / MySQL, pas seulement un processus vivant
+    const up = await Promise.race([db.ping().then(() => true, () => false), sleep(3000).then(() => false)]);
+    return json(res, up ? 200 : 503, { ok: up });
+  }
   if (method === "GET" && path === "/api/go") return await handleGo(req, res, url);
   if (method === "GET" && path === "/api/o") return await handleOpen(req, res, url);
   if (path === "/api/react" && (method === "GET" || method === "POST")) return handleReact(req, res, url);
