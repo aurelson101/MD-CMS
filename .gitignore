@@ -19,3 +19,5 @@ config/security.json
 config/media.json
 config/emails.json
 .DS_Store
+deploy/generated/
+.admin-initial-*.txt

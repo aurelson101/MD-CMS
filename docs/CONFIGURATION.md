@@ -19,6 +19,9 @@ Partez de [`.env.example`](../.env.example), avec les droits `600`. En productio
 | `SITE_URL` | URL publique, sans barre finale. Elle sert aux liens des e-mails, au contrôle d'origine et de RP ID pour les passkeys. |
 | `PORT` | Port local du serveur d'administration (3100 par défaut). |
 | `DATA_DIR` | Dossier des données (par défaut `./data`). |
+| `SERVE_STATIC` | `1` : Node sert aussi le site public (`dist/`) : hébergement mutualisé ou petit serveur sans nginx. Laisser vide derrière nginx. |
+| `TRUST_PROXY` | `1` : l'adresse du visiteur vient du dernier élément de `X-Forwarded-For` (proxy d'un hébergeur). À ne jamais activer si le serveur est joignable sans proxy : l'en-tête serait falsifiable. |
+| `HOST` | Adresse d'écoute (`127.0.0.1` par défaut). |
 | `DATABASE_URL` | *Facultatif.* Vide : base SQLite `DATA_DIR/blog.db`. Sinon `postgres://…` ou `mysql://…` (pilote `pg` ou `mysql2` à installer) : voir [BASE-DE-DONNEES.md](BASE-DE-DONNEES.md). `DB_POOL_MAX` règle le nombre de connexions (10 par défaut). |
 
 ### E-mails

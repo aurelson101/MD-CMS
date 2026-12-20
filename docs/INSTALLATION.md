@@ -1,4 +1,72 @@
-# Installation en production
+# Installation
+
+MD-CMS s'installe en **une commande guidée**, sur un hébergement mutualisé comme sur un serveur dédié.
+
+| Votre hébergement | Parcours | Durée |
+| --- | --- | --- |
+| **Mutualisé** (cPanel, Plesk, o2switch, PlanetHoster… avec « application Node.js ») | [Installation rapide](#installation-rapide) puis [Hébergement mutualisé](#hébergement-mutualisé) | ~10 min |
+| **Serveur dédié / VPS** (Debian, Ubuntu) | [Installation rapide](#installation-rapide) puis [Serveur dédié](#serveur-dédié--vps-nginx-et-systemd) | ~20 min |
+| **Votre ordinateur** (essai) | [Installation rapide](#installation-rapide), mode `local` | 2 min |
+
+**Prérequis communs** : Node.js **22.13 ou plus** et un accès terminal (SSH) ou le terminal de votre panneau d'hébergement. Aucune base de données à installer : SQLite est intégré ([PostgreSQL ou MySQL](BASE-DE-DONNEES.md) sont possibles).
+
+## Installation rapide
+
+```sh
+git clone https://github.com/aurelson101/MD-CMS.git
+cd MD-CMS
+npm ci --omit=dev
+node scripts/install.mjs
+```
+
+L'assistant pose quelques questions (type d'hébergement, adresse du blog, votre e-mail) puis, en une fois : crée `.env` avec une clé de chiffrement aléatoire (droits `600`), prépare la base, crée votre compte administrateur, génère le premier site et affiche **la suite précise pour votre type d'hébergement**. Vous pouvez le relancer sans risque : `.env` est complété, jamais écrasé, et un compte existant est conservé.
+
+Sans question (scripts, automatisation) :
+
+```sh
+node scripts/install.mjs --mode shared --url https://blog.exemple.fr --email moi@exemple.fr --name "Mon nom" --yes
+# options : --db postgres://… | mysql://…   --port 3100   --no-build
+```
+
+> **Notez le mot de passe temporaire affiché** (une seule fois) et **sauvegardez `APP_KEY`** (dans `.env`) hors du serveur : sans elle, les secrets chiffrés (double authentification, jetons) sont perdus.
+
+## Hébergement mutualisé
+
+Dans ce mode (`--mode shared`), **une seule application Node sert tout** : pages publiques, administration, API (commentaires, newsletter). Il n'y a rien à configurer côté Apache ou nginx. L'assistant active pour cela `SERVE_STATIC=1` (Node sert le site) et `TRUST_PROXY=1` (l'adresse des visiteurs est lue derrière le proxy de l'hébergeur, indispensable pour les limites anti-abus).
+
+1. **Obtenir le code** sur l'hébergement : `git clone` en SSH, ou envoi d'une archive ZIP par le gestionnaire de fichiers puis décompression, dans un dossier **hors** de `public_html` (par exemple `~/md-cms`).
+2. **Terminal** (SSH ou terminal du panneau), avec Node 22 : sur cPanel, activez d'abord l'application (étape 3) puis copiez la commande « Enter the virtual environment » qu'il affiche. Puis : `cd ~/md-cms && npm ci --omit=dev && node scripts/install.mjs`.
+3. **Créer l'application Node.js** dans le panneau (cPanel : *Setup Node.js App* ; Plesk : *Node.js*) :
+   - version de Node.js : **22 ou plus** (si votre hébergeur n'en propose pas, il ne peut pas faire fonctionner MD-CMS : demandez-lui ou choisissez un VPS) ;
+   - mode : *Production* ; racine de l'application : le dossier d'installation ;
+   - URL de l'application : votre domaine (racine) ;
+   - fichier de démarrage : **`app.cjs`**.
+4. **Démarrer** l'application et ouvrez `https://votre-domaine/admin`.
+5. **Tâches planifiées** (recommandé) : l'hébergeur arrête les applications inactives, et il n'y a pas de minuteries système. Dans *Tâches cron* du panneau :
+
+   ```
+   */5 * * * *  curl -fsS https://votre-domaine/api/health >/dev/null
+   5 0 * * *    cd ~/md-cms && node --no-warnings build.mjs
+   30 3 * * *   cd ~/md-cms && node --no-warnings scripts/backup.mjs --now
+   ```
+
+   La première garde l'application éveillée (envois de newsletter programmés), la deuxième publie les articles programmés, la troisième sauvegarde. Si `node` n'est pas dans le PATH des tâches cron, utilisez son chemin complet (`which node` dans le terminal activé).
+
+**Mise à jour** : `cd ~/md-cms && git pull && npm ci --omit=dev`, puis redémarrez l'application dans le panneau (et `node build.mjs`).
+
+**Ce qui n'est pas disponible en mutualisé** : les fonctions qui pilotent nginx ou le système (pare-feu applicatif **WAF**, **cache et CDN nginx**, adresse d'administration personnalisée au niveau nginx, **fail2ban**, statistiques tirées des journaux nginx). Leurs pages d'administration restent affichées mais sans effet ; la limitation des tentatives de connexion, la double authentification, les passkeys, les sauvegardes chiffrées, la newsletter et les commentaires fonctionnent normalement. Le site est servi sans la CSP générée par nginx (en-têtes de base uniquement).
+
+**Si ça ne démarre pas** : le journal de l'application (panneau → application Node.js → *Logs*, ou `stderr.log`) affiche la raison, par exemple `[db] …` pour la base ou `APP_KEY manquante`. Vérifiez aussi que l'URL de l'application correspond à `SITE_URL` du `.env`, en `https://`.
+
+## Serveur dédié / VPS (nginx et systemd)
+
+Après `node scripts/install.mjs --mode server` (ou en répondant « serveur »), l'assistant **prépare dans `deploy/generated/` tous les fichiers de déploiement** avec votre domaine, votre dossier et votre compte déjà substitués, et affiche les commandes à exécuter. Il remplace les `sed` de l'ancien guide : il vous reste les étapes qui exigent root (ci-dessous), le certificat TLS et fail2ban.
+
+Si vous préférez tout faire à la main, le détail complet suit.
+
+---
+
+# Détail de l'installation sur serveur dédié
 
 Ce guide installe MD-CMS sur un serveur Linux (Debian 12+ ou Ubuntu 24.04+) avec nginx, systemd, Let's Encrypt et fail2ban. Comptez environ 30 minutes.
 
@@ -8,7 +76,7 @@ Les fichiers de `deploy/` supposent :
 - le projet installé dans **`/home/mdcms/md-cms`** ;
 - le domaine **`blog.example.com`**.
 
-Si vous choisissez d'autres valeurs, adaptez-les en une fois (étape 2).
+Si vous choisissez d'autres valeurs, `node scripts/install.mjs --mode server` génère des copies adaptées dans `deploy/generated/` (utilisez-les à la place de `deploy/` dans les commandes ci-dessous), ou adaptez-les en une fois (étape 2).
 
 ## 1. Prérequis
 

@@ -55,24 +55,26 @@ flowchart LR
 
 Détails : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Démarrage rapide (local)
+## Démarrage rapide
 
 Prérequis : **Node.js 22.13 ou plus** (pour `node:sqlite`). Aucune base à installer : SQLite est le défaut ([PostgreSQL / MySQL en option](docs/BASE-DE-DONNEES.md)).
 
 ```sh
 git clone https://github.com/aurelson101/MD-CMS.git && cd MD-CMS
+npm ci --omit=dev
+node scripts/install.mjs      # assistant : .env, compte administrateur, premier site, puis la suite pour votre hébergement
+```
+
+L'assistant gère l'**hébergement mutualisé** (une seule application Node sert tout, sans configuration Apache/nginx), le **serveur dédié** (fichiers nginx et systemd prêts à installer) et l'essai local. Guide : [docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+Pour seulement **voir le site généré** sans administration :
+
+```sh
 npm install
 npm run serve                 # génère dist/ et le sert sur http://localhost:8080
 ```
 
-Pour essayer l'administration en local :
-
-```sh
-cp .env.example .env
-sed -i.bak "s/^APP_KEY=.*/APP_KEY=$(openssl rand -hex 32)/; s#^SITE_URL=.*#SITE_URL=http://localhost:3100#" .env
-node scripts/create-admin.mjs vous@example.com "Votre nom" ./admin-initial.txt
-node --no-warnings server/server.mjs    # puis http://localhost:3100/admin
-```
+Pour essayer l'administration sur votre machine : `node scripts/install.mjs --mode local`, puis `node --no-warnings server/server.mjs` (blog et administration sur http://localhost:3100).
 
 Le mot de passe temporaire est dans `admin-initial.txt` (supprimez ce fichier après la première connexion). La double authentification se configure à la première connexion.
 
@@ -80,7 +82,7 @@ Le mot de passe temporaire est dans `admin-initial.txt` (supprimez ce fichier ap
 
 | Guide | Contenu |
 | --- | --- |
-| [Installation](docs/INSTALLATION.md) | Mise en production sur un serveur Linux : nginx, systemd, TLS, fail2ban, scripts root |
+| [Installation](docs/INSTALLATION.md) | Assistant d'installation, hébergement mutualisé, ou serveur Linux : nginx, systemd, TLS, fail2ban, scripts root |
 | [Configuration](docs/CONFIGURATION.md) | Variables `.env`, réglages de l'administration, e-mails |
 | [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
 | [Architecture](docs/ARCHITECTURE.md) | Fonctionnement interne, données, flux de publication |

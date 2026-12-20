@@ -29,6 +29,7 @@ import { createBackupAdmin } from "../backup/admin.mjs";
 import { createLangAdmin } from "./langadmin.mjs";
 import { createSecurityAdmin } from "./securityadmin.mjs";
 import { mapRequest, getSecurity, ipAllowed } from "./adminpath.mjs";
+import { createStatic } from "./static.mjs";
 import { runAuto as translateRun, markManual as trMarkManual, forget as trForget, translateOne as trGenerate, cellStatus as trCell } from "./autotranslate.mjs";
 import { getLangConfig, langInfo } from "../lib/i18n.mjs";
 import { getEdge } from "../edge/config.mjs";
@@ -64,7 +65,14 @@ const json = (res, status, obj) => { res.writeHead(status, { "content-type": "ap
 const text = (res, status, t) => send(res, status, t, { "content-type": "text/plain; charset=utf-8" });
 const cookie = (token, maxAge) => `__Host-sid=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
 
-const clientIp = (req) => (["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) && req.headers["x-real-ip"]) || req.socket.remoteAddress || "";
+// TRUST_PROXY=1 (hébergement mutualisé : le serveur n'est joignable que par le proxy de l'hébergeur) : l'adresse du visiteur est le DERNIER élément
+// de X-Forwarded-For, ajouté par ce proxy (le premier peut être falsifié par le visiteur). Sans cette option, seul nginx local est cru (X-Real-IP).
+const TRUST_PROXY = process.env.TRUST_PROXY === "1";
+const clientIp = (req) => {
+  if (TRUST_PROXY) { const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((x) => x.trim()).filter(Boolean); return (xff.at(-1) || req.headers["x-real-ip"] || req.socket.remoteAddress || "").slice(0, 64); }
+  return (["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) && req.headers["x-real-ip"]) || req.socket.remoteAddress || "";
+};
+const serveStatic = process.env.SERVE_STATIC === "1" ? createStatic({ dist: join(ROOT, "dist") }) : null;
 const hits = new Map();
 const limited = (key, max, windowMs) => {
   const t = Date.now(), arr = (hits.get(key) || []).filter((x) => t - x < windowMs);
@@ -2111,7 +2119,7 @@ async function route(req, res) {
     await db.prepare("UPDATE comments SET notify = 0 WHERE id = ?").run(id);
     return send(res, 200, V.simplePage("C'est noté", "Vous ne recevrez plus de notification pour ce commentaire.", ["/", "Retour au blog"]));
   }
-  if (!path.startsWith("/admin")) return send(res, 404, V.simplePage("Introuvable", "Page inconnue."));
+  if (!path.startsWith("/admin")) { if (serveStatic && !path.startsWith("/api/")) return serveStatic(req, res); return send(res, 404, V.simplePage("Introuvable", "Page inconnue.")); }
   if (method === "GET" && (m = path.match(/^\/admin\/assets\/([\w.-]+)$/)) && ASSETS[m[1]]) {
     res.writeHead(200, { ...head(), "content-type": ASSETS[m[1]], "cache-control": url.searchParams.has("v") ? "private, max-age=31536000, immutable" : "no-cache" });
     return res.end(readFileSync(join(ROOT, m[1] === "themetoggle.js" ? "static" : "admin", m[1])));
@@ -2267,7 +2275,8 @@ const server = http.createServer((req, res) => als.run(newStore(), () => {
   });
 }));
 server.requestTimeout = 30_000; server.headersTimeout = 10_000; server.maxHeadersCount = 50;
-server.listen(PORT, "127.0.0.1", () => console.log(`admin en écoute sur 127.0.0.1:${PORT}`));
+const HOST = process.env.HOST || "127.0.0.1";
+server.listen(PORT, HOST, () => console.log(`admin en écoute sur ${HOST}:${PORT}${serveStatic ? " (site statique servi par Node)" : ""}`));
 
 // Cycle automatique de monétisation (analyse IA facultative, synchronisation Creators API, nettoyage des données expirées)
 setTimeout(() => affCycle().then((r) => r && rebuild()).catch((e) => console.error("[aff]", e.message)), 90_000).unref();
