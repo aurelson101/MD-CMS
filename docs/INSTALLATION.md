@@ -181,7 +181,7 @@ sudo systemctl restart fail2ban
 
 ```sh
 curl -sI https://blog.example.com | head -1          # HTTP/2 200
-curl -s https://blog.example.com/api/health          # {"ok":true}
+curl -s https://blog.example.com/api/health          # {"ok":true} (503 si la base de données ne répond pas)
 systemctl is-active md-cms
 journalctl -u md-cms -n 50 --no-pager
 ```

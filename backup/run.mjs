@@ -64,7 +64,7 @@ export function createLocalSet(stamp = new Date().toISOString().slice(0, 10)) {
     const stage = join(DIR, `.stage-${stamp}`); rmSync(stage, { recursive: true, force: true }); mkdirSync(stage, { mode: 0o700 });
     try {
       if (affSnap) renameSync(affSnap, join(stage, "affiliate.db"));
-      execFileSync("tar", ["czf", ext, "-C", DATA, ...extra, "-C", stage, ...(affSnap ? ["affiliate.db"] : [])]); execFileSync("tar", ["tzf", ext], { stdio: "ignore" });
+      execFileSync("tar", ["czf", ext, "-C", DATA, ...extra, ...(affSnap ? ["-C", stage, "affiliate.db"] : [])]); execFileSync("tar", ["tzf", ext], { stdio: "ignore" });
     } finally { rmSync(stage, { recursive: true, force: true }); }
   }
   const files = [db, tar, ...(extra.length || affSnap ? [ext] : [])];
