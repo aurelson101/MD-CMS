@@ -116,3 +116,30 @@ test("SSRF : adresses privées refusées sous toutes leurs formes IPv4/IPv6, adr
     "64:ff9b::7f00:1", "2002:7f00:1::1", "2002:c0a8:1::", "fe80::1", "fc00::1", "fd12::1", "ff02::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "::7f00:1", "fec0::1", "pas-une-ip"]) assert.equal(isPrivate(ip), true, ip);
   for (const ip of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "2a00:1450:4007:80f::200e", "::ffff:808:808", "64:ff9b::808:808", "2002:808:808::"]) assert.equal(isPrivate(ip), false, ip);
 });
+
+test("régénérations : jamais deux en parallèle, les appels simultanés partagent une seule exécution suivante", async () => {
+  const { coalesce } = await import("../server/coalesce.mjs");
+  let live = 0, peak = 0, runs = 0; const log = [];
+  const run = coalesce(async () => { const n = ++runs; live++; peak = Math.max(peak, live); log.push("début" + n); await new Promise((r) => setTimeout(r, 30)); log.push("fin" + n); live--; return { ok: true, n }; });
+  const first = run();                                    // démarre tout de suite
+  const burst = await Promise.all([run(), run(), run(), run(), run()]);   // 5 appels pendant l'exécution
+  assert.equal((await first).n, 1);
+  assert.deepEqual(new Set(burst.map((r) => r.n)), new Set([2]));         // une seule exécution pour les cinq
+  assert.equal(runs, 2); assert.equal(peak, 1);
+  assert.deepEqual(log, ["début1", "fin1", "début2", "fin2"]);            // la seconde commence après l'appel : elle voit ses modifications
+  assert.equal((await run()).n, 3);                                       // au repos : exécution immédiate
+  const failing = coalesce(async () => { throw new Error("x"); });
+  await assert.rejects(failing()); await assert.rejects(failing());      // une erreur ne bloque pas les suivantes
+});
+
+test("images de profil et logo : métadonnées EXIF/GPS supprimées, orientation appliquée, GIF converti, taille bornée", async () => {
+  const sharp = (await import("sharp")).default, { cleanImage } = await import("../server/media.mjs");
+  const src = await sharp({ create: { width: 1600, height: 800, channels: 3, background: "#c33" } }).jpeg().withExif({ IFD0: { Copyright: "SECRET-GPS-42" }, IFD3: { GPSLatitudeRef: "N" } }).toBuffer();
+  assert.ok(src.includes(Buffer.from("SECRET-GPS-42")), "la source contient bien des métadonnées");
+  const jpg = await cleanImage(src, "jpg", 512);
+  assert.equal(jpg.ext, "jpg"); assert.ok(!jpg.buf.includes(Buffer.from("SECRET-GPS-42")));
+  const m = await sharp(jpg.buf).metadata(); assert.equal(m.width, 512); assert.equal(m.exif, undefined);
+  const gif = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#33c" } }).gif().toBuffer();
+  assert.equal((await cleanImage(gif, "gif", 512)).ext, "png");
+  await assert.rejects(cleanImage(Buffer.from("pas une image"), "png", 512));
+});

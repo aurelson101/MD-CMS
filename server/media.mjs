@@ -71,6 +71,15 @@ export async function processUpload(buf, kind, base) {
   return { name, url: `/media/${name}`, ...info };
 }
 
+// Image de profil ou logo : réencodée (métadonnées EXIF/GPS supprimées, orientation appliquée), bornée en pixels et en taille.
+// Un GIF devient un PNG (première image). Renvoie { buf, ext } ; lève une erreur si l'image est illisible ou trop grande.
+export async function cleanImage(buf, kind, maxSide) {
+  const img = sharp(buf, { limitInputPixels: 40_000_000 }).rotate().resize({ width: maxSide, height: maxSide, fit: "inside", withoutEnlargement: true });
+  if (kind === "jpg") return { buf: await img.jpeg({ quality: 88, mozjpeg: true }).toBuffer(), ext: "jpg" };
+  if (kind === "webp") return { buf: await img.webp({ quality: 88 }).toBuffer(), ext: "webp" };
+  return { buf: await img.png({ compressionLevel: 9 }).toBuffer(), ext: "png" };
+}
+
 export function deleteMedia(name) {
   const meta = readMeta(), m = meta[name];
   const stem = name.replace(/\.[^.]+$/, "");

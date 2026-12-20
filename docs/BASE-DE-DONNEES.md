@@ -69,6 +69,7 @@ Et `sudo systemctl restart md-cms`. Le journal indique `[db] …` si la connexio
 - **Monétisation (module Amazon)** : ce module garde son propre petit fichier SQLite `data/affiliate.db` (cache de recommandations, compteurs de clics), car le générateur de site le lit de façon synchrone. Il est inclus dans les sauvegardes. Il n'est pas concerné par `DATABASE_URL`.
 - **Génération du site** : elle lit les commentaires approuvés dans la base. Si la base distante est injoignable, la génération **s'arrête** et le site en ligne reste inchangé (publier quand même effacerait les commentaires affichés).
 - **Casse des adresses e-mail** : elles sont toujours enregistrées en minuscules ; l'unicité ne tient pas compte de la casse sur les trois moteurs.
+- **Supervision** : `/api/health` interroge la base et répond 503 si elle ne répond pas sous 3 secondes ; branchez-y votre outil de surveillance. Avec PostgreSQL, une requête est interrompue après 30 secondes.
 - **Page Système** : affiche le moteur utilisé et la taille de la base.
 
 ## Tester

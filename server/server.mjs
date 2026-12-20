@@ -13,7 +13,7 @@ import { expandBlocks, listItems, readItem, saveItem, deleteItem, readTranslatio
 import { fetchImage, checkUrl } from "./fetchimg.mjs";
 import { translateArticle, translateConfigured } from "./translate.mjs";
 import { versions, readVersion, snapshot, rawFile, lineDiff } from "./history.mjs";
-import { MEDIA_DIR, MEDIA_RE, listMedia, processUpload, deleteMedia, setAlt, dedupeMedia, mediaUsage, stripRefs, regenerateVariants } from "./media.mjs";
+import { MEDIA_DIR, MEDIA_RE, listMedia, processUpload, cleanImage, deleteMedia, setAlt, dedupeMedia, mediaUsage, stripRefs, regenerateVariants } from "./media.mjs";
 import { openDb } from "./db.mjs";
 import * as A from "./auth.mjs";
 import { sendMail } from "./mail.mjs";
@@ -30,6 +30,7 @@ import { createLangAdmin } from "./langadmin.mjs";
 import { createSecurityAdmin } from "./securityadmin.mjs";
 import { mapRequest, getSecurity, ipAllowed } from "./adminpath.mjs";
 import { createStatic } from "./static.mjs";
+import { coalesce } from "./coalesce.mjs";
 import { runAuto as translateRun, markManual as trMarkManual, forget as trForget, translateOne as trGenerate, cellStatus as trCell } from "./autotranslate.mjs";
 import { getLangConfig, langInfo } from "../lib/i18n.mjs";
 import { getEdge } from "../edge/config.mjs";
@@ -140,9 +141,10 @@ const msgOf = (req) => { const m = new URL(req.url, "http://x").searchParams.get
 const badCsrf = (res, back = "/admin/posts") => send(res, 403, V.simplePage("Requête invalide", "Jeton CSRF invalide.", [back, "Retour"]));
 
 // ---------- Build ----------
-let chain = Promise.resolve({ ok: true });
-const rebuild = () => (chain = chain.then(() => new Promise((resolve) =>
-  execFile(process.execPath, ["--no-warnings", join(ROOT, "build.mjs")], { cwd: ROOT, timeout: 60_000 }, (err, out, errOut) => { if (!err) cdnPurgeAfterBuild(); resolve({ ok: !err, out: (errOut || out || "").slice(0, 400) }); }))));
+// Régénérations : une seule à la fois, et plusieurs demandes reçues pendant une génération se partagent UNE seule génération suivante
+// (10 images envoyées d'affilée = 2 générations, pas 10). La suivante démarre après l'appel, elle inclut donc toujours ses modifications.
+const rebuild = coalesce(() => new Promise((resolve) =>
+  execFile(process.execPath, ["--no-warnings", join(ROOT, "build.mjs")], { cwd: ROOT, timeout: 120_000 }, (err, out, errOut) => { if (!err) cdnPurgeAfterBuild(); resolve({ ok: !err, out: (errOut || out || "").slice(0, 400) }); })));
 let purgeTimer = null;
 function cdnPurgeAfterBuild() { try { const c = getEdge(); if (c.cdn.provider === "none" || !c.cdn.purgeOnBuild) return; clearTimeout(purgeTimer); purgeTimer = setTimeout(() => cdnPurge(c).then((r) => { if (!r.ok) console.error("[cdn]", r.msg); }).catch(() => {}), 10_000); } catch { /* purge facultative */ } }
 
@@ -1402,6 +1404,7 @@ async function handleConfirm(req, res, url) {
 async function handleUnsubscribe(req, res, url, f) {
   const email = String(url.searchParams.get("e") || f?.e || "").toLowerCase(), t = String(url.searchParams.get("t") || f?.t || "");
   if (!email || !A.safeEqual(unsubToken(email), t)) return send(res, 400, V.simplePage("Lien invalide", "Ce lien de désinscription est invalide.", ["/", "Retour"]));
+  if (req.method !== "POST") return send(res, 200, V.unsubscribePage(email, t));   // un simple clic (ou le filtre d'un antivirus) ne désinscrit pas
   await db.prepare("DELETE FROM subscribers WHERE email = ?").run(email);
   await audit(null, "newsletter_unsubscribe", req, "");
   send(res, 200, V.simplePage("Désinscription effectuée", "Votre adresse a été supprimée de la liste.", ["/", "Retour au blog"]));
@@ -1607,8 +1610,9 @@ async function handleLogo(req, res, sub) {
   if (!csrfOk(req, s, null)) return text(res, 403, "CSRF");
   const buf = await readBody(req, 1024 * 1024), kind = sniff(buf);
   if (!kind || kind === "gif") return text(res, 400, "Format non supporté (PNG, JPEG ou WebP).");
-  const name = `logo-${A.randomToken().slice(0, 12).replace(/[^A-Za-z0-9]/g, "x")}.${kind}`;
-  writeFileSync(join(logoDir, name), buf, { mode: 0o600 });
+  let clean; try { clean = await cleanImage(buf, kind, 1200); } catch { return text(res, 400, "Image illisible ou trop grande."); }
+  const name = `logo-${A.randomToken().slice(0, 12).replace(/[^A-Za-z0-9]/g, "x")}.${clean.ext}`;
+  writeFileSync(join(logoDir, name), clean.buf, { mode: 0o600 });
   if (cur) try { unlinkSync(join(logoDir, cur)); } catch { /* déjà supprimé */ }
   writeJson("site.json", { ...readJsonFile("site.json"), logo: name });
   await audit(s.user.id, "logo_changed", req); await rebuild();
@@ -1636,8 +1640,9 @@ async function handleProfile(req, res, sub) {
     if (!csrfOk(req, s, null)) return text(res, 403, "CSRF");
     const buf = await readBody(req, 512 * 1024), kind = sniff(buf);
     if (!kind) return text(res, 400, "Format non supporté (PNG, JPEG, WebP ou GIF).");
-    const name = `${u.id}-${A.randomToken().slice(0, 12).replace(/[^A-Za-z0-9]/g, "x")}.${kind}`;
-    writeFileSync(join(DATA, "avatars", name), buf, { mode: 0o600 });
+    let clean; try { clean = await cleanImage(buf, kind, 512); } catch { return text(res, 400, "Image illisible ou trop grande."); }
+    const name = `${u.id}-${A.randomToken().slice(0, 12).replace(/[^A-Za-z0-9]/g, "x")}.${clean.ext}`;
+    writeFileSync(join(DATA, "avatars", name), clean.buf, { mode: 0o600 });
     if (u.avatar) try { unlinkSync(join(DATA, "avatars", u.avatar)); } catch { /* déjà supprimé */ }
     await db.prepare("UPDATE users SET avatar = ? WHERE id = ?").run(name, u.id);
     await audit(u.id, "avatar_changed", req);
@@ -1665,7 +1670,8 @@ async function handleProfile(req, res, sub) {
 // ---------- Passkeys (WebAuthn) ----------
 const RP_ID = new URL(SITE_URL).hostname;
 const pkChallenges = new Map(); // clé -> { challenge, uid, exp }
-const pkIssue = (key, uid) => { const challenge = W.b64u(randomBytes(32)); pkChallenges.set(key, { challenge, uid, exp: Date.now() + 5 * 60_000 }); return challenge; };
+const pkIssue = (key, uid) => { if (pkChallenges.size > 5000) { for (const [k, c] of pkChallenges) if (c.exp < Date.now()) pkChallenges.delete(k); if (pkChallenges.size > 5000) pkChallenges.delete(pkChallenges.keys().next().value); }   // plafond mémoire (les plus anciens d'abord)
+  const challenge = W.b64u(randomBytes(32)); pkChallenges.set(key, { challenge, uid, exp: Date.now() + 5 * 60_000 }); return challenge; };
 const pkTake = (key, uid) => { const c = pkChallenges.get(key); pkChallenges.delete(key); return c && c.exp > Date.now() && c.uid === uid ? c.challenge : null; };
 const readJsonBody = async (req, limit = 20_000) => { try { return JSON.parse((await readBody(req, limit)).toString("utf8")); } catch { return null; } };
 const str = (v, max = 4096) => (typeof v === "string" && v.length <= max ? v : "");
@@ -1693,7 +1699,8 @@ async function handlePasskey(req, res, sub) {
         { clientDataJSON: W.fromB64u(str(b.clientDataJSON)), authenticatorData: W.fromB64u(str(b.authenticatorData)), signature: W.fromB64u(str(b.signature)) },
         { challenge, origin: SITE_ORIGIN, rpId: RP_ID, publicKey: row.pubkey, alg: row.alg, counter: row.counter });
       if (b.userHandle && W.fromB64u(str(b.userHandle, 100)).toString() !== String(row.user_id)) throw new Error("utilisateur incohérent");
-      await db.prepare("UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ?").run(r.counter, now(), row.id);
+      // Mise à jour conditionnelle : si une autre connexion a modifié le compteur entre-temps, celle-ci est refusée (clé clonée ou requêtes simultanées).
+      if (!(await db.prepare("UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ? AND counter = ?").run(r.counter, now(), row.id, row.counter)).changes) throw new Error("compteur modifié entre-temps");
     } catch (e) { return await fail(String(e.message).slice(0, 100)); }
     const u = await db.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id);
     if (!u) return await fail("compte supprimé");
@@ -1728,14 +1735,17 @@ async function handlePasskey(req, res, sub) {
     if (!b || !challenge) return json(res, 400, { error: "Demande expirée : recommencez." });
     if ((await db.prepare("SELECT COUNT(*) n FROM passkeys WHERE user_id = ?").get(u.id)).n >= 10) return json(res, 400, { error: "10 clés d'accès au maximum." });
     try {
-      const r = W.verifyRegistration({ clientDataJSON: W.fromB64u(str(b.clientDataJSON)), attestationObject: W.fromB64u(str(b.attestationObject, 20_000)) }, { challenge, origin: SITE_ORIGIN, rpId: RP_ID });
+      let r; try { r = W.verifyRegistration({ clientDataJSON: W.fromB64u(str(b.clientDataJSON)), attestationObject: W.fromB64u(str(b.attestationObject, 20_000)) }, { challenge, origin: SITE_ORIGIN, rpId: RP_ID }); }
+      catch (e) { return json(res, 400, { error: "Clé refusée : " + String(e.message).slice(0, 120) }); }
       const name = str(b.name, 60).replace(/[\r\n]+/g, " ").trim() || "Clé d'accès";
       await db.prepare("INSERT INTO passkeys (user_id, cred_id, pubkey, alg, counter, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(u.id, r.credId, r.publicKey, r.alg, r.counter, name, now());
       await audit(u.id, "passkey_added", req, name);
       return json(res, 200, { ok: true });
     } catch (e) {
-      const dup = /UNIQUE/.test(String(e.message));
-      return json(res, 400, { error: dup ? "Cette clé est déjà enregistrée." : "Clé refusée : " + String(e.message).slice(0, 120) });
+      // Doublon reconnu sur les trois moteurs (SQLite : UNIQUE, PostgreSQL : 23505, MySQL : ER_DUP_ENTRY) ; aucun détail SQL n'est renvoyé au navigateur.
+      const dup = /UNIQUE|duplicate/i.test(String(e.message)) || e.code === "23505" || e.code === "ER_DUP_ENTRY";
+      if (!dup) console.error("[passkey]", e.message);
+      return json(res, dup ? 400 : 500, { error: dup ? "Cette clé est déjà enregistrée." : "Enregistrement impossible, réessayez." });
     }
   }
   return json(res, 404, { error: "inconnu" });
@@ -1908,6 +1918,7 @@ async function statsExtra(period) {
     miss: await db.prepare("SELECT term, SUM(n) n FROM search_miss WHERE day > ? GROUP BY term ORDER BY n DESC, term LIMIT 15").all(ymd(P)),
   };
 }
+let missPurged = "";
 async function handleMiss(req, res) {
   if (!String(req.headers["content-type"] || "").startsWith("application/json") || String(req.headers.origin || SITE_URL) !== SITE_URL) return json(res, 400, { error: "requête refusée" });
   if (limited(`sm:${clientIp(req)}`, 60, 3600_000)) return json(res, 429, { error: "limite" });
@@ -1917,7 +1928,7 @@ async function handleMiss(req, res) {
   const day = todayParis();
   if ((await db.prepare("SELECT COUNT(*) n FROM search_miss WHERE day = ?").get(day)).n < 500)
     await db.prepare("INSERT INTO search_miss (term, day, n) VALUES (?, ?, 1) ON CONFLICT(term, day) DO UPDATE SET n = search_miss.n + 1").run(term, day);
-  await db.prepare("DELETE FROM search_miss WHERE day < ?").run(new Date(Date.now() - 90 * 86400_000).toISOString().slice(0, 10));
+  if (missPurged !== day) { missPurged = day; await db.prepare("DELETE FROM search_miss WHERE day < ?").run(new Date(Date.now() - 90 * 86400_000).toISOString().slice(0, 10)); }
   res.writeHead(204, { "cache-control": "no-store" }); return res.end();
 }
 async function handleView(req, res) {
@@ -2093,7 +2104,10 @@ const ASSETS = { "admin.css": "text/css; charset=utf-8", "admin.js": "text/javas
 async function route(req, res) {
   const url = new URL(req.url, "http://x"), path = url.pathname.replace(/\/+$/, "") || "/", method = req.method;
   let m;
-  if (method === "GET" && path === "/api/health") return json(res, 200, { ok: true });
+  if (method === "GET" && path === "/api/health") {   // vérifie aussi la base : une supervision détecte une panne PostgreSQL / MySQL, pas seulement un processus vivant
+    const up = await Promise.race([db.ping().then(() => true, () => false), sleep(3000).then(() => false)]);
+    return json(res, up ? 200 : 503, { ok: up });
+  }
   if (method === "GET" && path === "/api/go") return await handleGo(req, res, url);
   if (method === "GET" && path === "/api/o") return await handleOpen(req, res, url);
   if (path === "/api/react" && (method === "GET" || method === "POST")) return handleReact(req, res, url);
