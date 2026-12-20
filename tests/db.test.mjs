@@ -180,9 +180,17 @@ for (const [dialect, url] of DIALECTS) {
     assert.equal((await req("/api/health")).status, 200);
 
     // API publique : commentaire, lecture, réactions
-    const post = "bienvenue";
-    let r = await req("/api/comments", { method: "POST", body: { slug: post, name: "Léa 🎉", body: "Un commentaire d'essai", email: "lea@example.com" } });
-    assert.equal(r.status, 200, log);
+    // Premier article publié qui accepte les commentaires : le test s'adapte au contenu de chaque installation (aucun article précis requis).
+    const { listItems } = await import("../lib/content.mjs"), { getSite } = await import("../lib/config.mjs");
+    const post = listItems("post").find((p) => !p.draft && !p.scheduled && p.comments)?.slug;
+    assert.ok(post, "aucun article publié avec commentaires dans posts/ : ce test en a besoin d'un");
+    let r;
+    if (getSite().recaptcha?.enabled) {   // reCAPTCHA actif : l'API publique exige un vrai jeton Google, le commentaire est donc créé directement en base
+      await db.run("INSERT INTO comments (slug, name, email, body, created_at) VALUES (?, ?, ?, ?, ?)", post, "Léa 🎉", "lea@example.com", "Un commentaire d'essai", now);
+    } else {
+      r = await req("/api/comments", { method: "POST", body: { slug: post, name: "Léa 🎉", body: "Un commentaire d'essai", email: "lea@example.com" } });
+      assert.equal(r.status, 200, log);
+    }
     const row = await db.get("SELECT * FROM comments WHERE slug = ?", post);
     assert.equal(row.status, "pending"); assert.equal(row.name, "Léa 🎉"); assert.equal(typeof row.id, "number");
     assert.equal((await req("/api/v", { method: "POST", json: { s: post } })).status, 204);
@@ -218,16 +226,18 @@ for (const [dialect, url] of DIALECTS) {
     assert.equal((await db.get("SELECT COUNT(*) n FROM comments")).n, 0);
     assert.ok((await db.get("SELECT COUNT(*) n FROM audit WHERE event = 'comment_spam_purged'")).n >= 1);
 
-    // avis « utile » : enregistrement, affichage, suppression par identifiant composite (plus de rowid, inexistant hors SQLite)
-    r = await req("/api/helpful", { method: "POST", json: { s: post, v: 1, c: "Très utile 👍" } });
-    assert.equal(r.status, 200, log);
-    const fb = await (await req("/admin/feedback", { admin: true })).text();
-    assert.match(fb, /Très utile/);
-    const fid = /name="id" value="([0-9a-f]{64}:[a-z0-9-]+)"/.exec(fb)?.[1];
-    assert.ok(fid, "identifiant d'avis introuvable dans la page");
-    assert.equal((await req("/admin/feedback/delete", { method: "POST", admin: true, body: { _csrf: csrf, id: fid } })).status, 303);
-    assert.equal((await db.get("SELECT COUNT(*) n FROM helpful")).n, 0);
-    assert.equal((await req("/admin/feedback/delete", { method: "POST", admin: true, body: { _csrf: csrf, id: "n'importe:quoi" } })).status, 303);   // identifiant invalide : ignoré, pas d'erreur
+    // avis « utile » (si la fonction est activée dans config/site.json) : enregistrement, affichage, suppression par identifiant composite (plus de rowid)
+    if (getSite().features?.helpful) {
+      r = await req("/api/helpful", { method: "POST", json: { s: post, v: 1, c: "Très utile 👍" } });
+      assert.equal(r.status, 200, log);
+      const fb = await (await req("/admin/feedback", { admin: true })).text();
+      assert.match(fb, /Très utile/);
+      const fid = /name="id" value="([0-9a-f]{64}:[a-z0-9-]+)"/.exec(fb)?.[1];
+      assert.ok(fid, "identifiant d'avis introuvable dans la page");
+      assert.equal((await req("/admin/feedback/delete", { method: "POST", admin: true, body: { _csrf: csrf, id: fid } })).status, 303);
+      assert.equal((await db.get("SELECT COUNT(*) n FROM helpful")).n, 0);
+      assert.equal((await req("/admin/feedback/delete", { method: "POST", admin: true, body: { _csrf: csrf, id: "n'importe:quoi" } })).status, 303);   // identifiant invalide : ignoré, pas d'erreur
+    }
 
     // brouillon automatique (clé réservée en MySQL) et journal
     r = await req("/admin/draft", { method: "POST", admin: true, json: { key: "post:essai", title: "Titre", body: "Texte 🎉" } });
@@ -248,6 +258,30 @@ for (const [dialect, url] of DIALECTS) {
     await db.run("INSERT INTO resets (id, user_id, expires) VALUES (?, ?, ?)", A.sha256(resetTok), mfaUser, now + 600);
     const resets = await Promise.all(Array.from({ length: 4 }, (_, i) => fetch(site + "/admin/reset", { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", origin: site, "x-real-ip": `10.8.8.${i}` }, body: new URLSearchParams({ token: resetTok, password: "Un-mot-de-passe-solide-" + i, password2: "Un-mot-de-passe-solide-" + i }).toString() })));
     assert.equal(resets.filter((x) => x.status === 303).length, 1, "un seul lien de réinitialisation accepté : " + resets.map((x) => x.status).join(" "));
+
+    // Rôles : un éditeur et un modérateur n'atteignent que leurs zones (refus par défaut, journalisé)
+    const asRole = async (role) => {
+      const id = (await db.run("INSERT INTO users (email, name, pw_hash, must_change, totp_enabled, created_at, role) VALUES (?, ?, 'x', 0, 1, ?, ?)", `${role}@example.com`, role, now, role)).lastInsertRowid, tk = A.randomToken();
+      await db.run("INSERT INTO sessions (id, user_id, stage, csrf, created, expires) VALUES (?, ?, 'ok', 'c', ?, ?)", A.sha256(tk), id, now, now + 3600);
+      return (p, o = {}) => fetch(site + p, { method: o.method || "GET", redirect: "manual", headers: { cookie: `__Host-sid=${tk}`, "x-csrf": "c", origin: site, "x-real-ip": "10.6.6.6", ...(o.body ? { "content-type": "application/x-www-form-urlencoded" } : {}) }, body: o.body });
+    };
+    const editor = await asRole("editor"), moderator = await asRole("moderator");
+    for (const p of ["/admin/users", "/admin/settings", "/admin/system", "/admin/audit", "/admin/comments", "/admin/newsletter", "/admin/securite", "/admin/sauvegardes", "/admin/waf", "/admin/transfer"]) assert.equal((await editor(p)).status, 403, `éditeur ${p}`);
+    for (const p of ["/admin/users", "/admin/settings", "/admin/system", "/admin/audit", "/admin/posts", "/admin/media", "/admin/newsletter", "/admin/securite", "/admin/sauvegardes", "/admin/transfer"]) assert.equal((await moderator(p)).status, 403, `modérateur ${p}`);
+    assert.equal((await editor("/admin/users/1/delete", { method: "POST", body: "_csrf=c" })).status, 403);       // aussi en écriture
+    assert.equal((await editor("/admin/posts")).status, 200); assert.equal((await moderator("/admin/comments")).status, 200);
+    assert.ok((await db.get("SELECT COUNT(*) n FROM audit WHERE event = 'access_denied'")).n >= 10);
+    assert.equal((await db.get("SELECT COUNT(*) n FROM users")).n >= 4, true);
+
+    // Désinscription : le lien de l'e-mail n'agit pas à l'ouverture (filtres antivirus), seul le POST désinscrit (aussi le « un clic » des clients mail)
+    const mail = "lecteur@example.com", tok = A.hmacId(`unsub:${mail}`).slice(0, 32), q = `/api/unsubscribe?e=${encodeURIComponent(mail)}&t=${tok}`;
+    await db.run("INSERT INTO subscribers (email, status, created_at) VALUES (?, 'active', ?)", mail, now);
+    r = await req(q); assert.equal(r.status, 200); assert.match(await r.text(), /Confirmer la désinscription/);
+    assert.equal((await db.get("SELECT COUNT(*) n FROM subscribers WHERE email = ?", mail)).n, 1, "un GET ne doit pas désinscrire");
+    assert.equal((await req("/api/unsubscribe?e=" + encodeURIComponent(mail) + "&t=faux", { method: "POST", body: { x: "1" } })).status, 400);
+    assert.equal((await db.get("SELECT COUNT(*) n FROM subscribers WHERE email = ?", mail)).n, 1);
+    r = await req(q, { method: "POST", body: { "List-Unsubscribe": "One-Click" } }); assert.equal(r.status, 200);
+    assert.equal((await db.get("SELECT COUNT(*) n FROM subscribers WHERE email = ?", mail)).n, 0);
 
     assert.doesNotMatch(log, /\[err\]|unhandledRejection/, log);
   });

@@ -232,7 +232,7 @@ async function postgresDriver(url) {
   const pg = await loadDriver("pg", "npm install pg");
   // PostgreSQL renvoie COUNT/SUM/BIGINT sous forme de texte : on les convertit en nombres, comme SQLite.
   const types = { getTypeParser: (oid, fmt) => (oid === 20 || oid === 1700 ? (v) => Number(v) : pg.types.getTypeParser(oid, fmt)) };
-  const pool = new pg.Pool({ connectionString: url, max: Number(process.env.DB_POOL_MAX) || 10, connectionTimeoutMillis: 10_000, idleTimeoutMillis: 30_000, types });
+  const pool = new pg.Pool({ connectionString: url, max: Number(process.env.DB_POOL_MAX) || 10, connectionTimeoutMillis: 10_000, idleTimeoutMillis: 30_000, statement_timeout: 30_000, idle_in_transaction_session_timeout: 60_000, types });   // une requête bloquée ne garde jamais une connexion indéfiniment
   pool.on("error", (e) => console.error("[db] connexion inactive perdue :", e.message));   // sans ce gestionnaire, une coupure réseau fait tomber le processus
   const q = async (sql, p) => pool.query(sql, p);
   return {
