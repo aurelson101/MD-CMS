@@ -1036,3 +1036,25 @@ for (const f of document.querySelectorAll("form.nl-send")) {
   });
   refresh();
 })();
+
+// Thèmes : envoi d'une archive .zip (vérifiée côté serveur, installée inactive). Les messages venant du serveur sont insérés avec textContent.
+(() => {
+  const form = document.getElementById("theme-form");
+  if (!form) return;
+  const out = document.getElementById("theme-out"), go = document.getElementById("theme-go");
+  const say = (text, cls) => { out.hidden = false; out.replaceChildren(); const p = document.createElement("p"); p.textContent = text; if (cls) p.className = cls; out.append(p); };
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const file = document.getElementById("theme-file").files[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) { say("Archive trop volumineuse (8 Mo maximum).", "flash err"); return; }
+    go.disabled = true; say("Vérification et installation…");
+    try {
+      const r = await fetch("/admin/transfer/import", { method: "POST", headers: { "x-csrf": csrf, "content-type": "application/zip", "x-source": "theme" }, body: file });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) say("Refusé : " + (j.error || "erreur " + r.status), "flash err");
+      else { say("Thème « " + j.name + " » " + (j.replaced ? "mis à jour" : "installé") + " (inactif). Rechargement…", "flash ok"); setTimeout(() => location.reload(), 900); }
+    } catch { say("Échec de l'envoi.", "flash err"); }
+    go.disabled = false;
+  });
+})();

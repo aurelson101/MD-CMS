@@ -1,0 +1,85 @@
+# Thèmes
+
+Rubrique **Apparence → Thèmes** de l'administration (administrateur uniquement).
+
+**Classic** est livré et actif par défaut : c'est l'apparence habituelle de MD-CMS (clair ou sombre selon l'appareil du lecteur, en-tête, menu, colonnes latérales facultatives, pied de page). Vous pouvez importer d'autres thèmes, les activer, revenir à Classic, et supprimer ceux que vous avez importés.
+
+Un thème est de la **donnée**, jamais du code exécuté. Il peut changer l'apparence (feuille de style, images, polices) et la structure des pages (gabarit), mais ni lire vos données ni exécuter de script chez vos lecteurs.
+
+## Importer un thème
+
+Archive `.zip` de 8 Mo au plus (le dossier racine éventuel est retiré). Le thème est **vérifié à l'import**, installé **inactif** (l'activer est un second geste, avec confirmation), et revérifié à chaque génération du site. S'il est modifié à la main et devient invalide, le site se publie quand même avec Classic et un avertissement dans le journal.
+
+```
+mon-theme.zip
+├── theme.json        obligatoire
+├── layout.html       gabarit de page (facultatif si style.css présent)
+├── style.css         feuille de style, chargée après celle de MD-CMS (facultatif si layout.html présent)
+├── screenshot.png    aperçu affiché dans l'administration (facultatif, 1 Mo)
+├── assets/           images (png, jpg, webp, gif, avif, ico) et polices (woff, woff2), 2 Mo chacune
+└── README.md, LICENSE
+```
+
+Tout autre fichier est refusé (pas de `.js`, `.php`, `.svg`…). Limites : 200 fichiers, 10 Mo au total, `layout.html` 100 Ko, `style.css` 300 Ko.
+
+### theme.json
+
+```json
+{ "id": "sobre", "name": "Sobre", "version": "1.0.0", "author": "Votre nom", "description": "Une colonne de lecture étroite.", "license": "MIT" }
+```
+
+`id` : 3 à 31 caractères (a-z, 0-9, tirets), commence par une lettre ; il ne peut pas reprendre celui d'un thème livré. `version` : `1.2.3`.
+
+### style.css
+
+Chargé après la feuille de MD-CMS et après la couleur d'accentuation des Réglages : il surcharge. Pour les images et polices, utilisez `url(assets/fichier.png)` (adresse relative au thème, publiée sous `/themes/<id>/`). **Refusés** : `@import`, toute ressource externe (`url(https://…)`, `image-set`, chaînes `"https://…"`), `expression()`, `behavior`, `javascript:`. Les échappements CSS (`\75rl(`) sont décodés avant le contrôle.
+
+### layout.html
+
+Le gabarit remplace la structure de la page entre `<body>` et les scripts. L'en-tête `<head>` (titre, description, canonical, flux, feuilles de style) et les scripts du site restent produits par MD-CMS : un thème ne peut ni les retirer ni en ajouter.
+
+**Emplacements** (HTML produit par MD-CMS, jamais par le thème), à écrire `{{{nom}}}` :
+
+| Emplacement | Contenu |
+| --- | --- |
+| `content` | **Obligatoire.** Le contenu de la page (article, liste, page…) |
+| `announce` | Bandeau d'annonce (Réglages), vide si aucune |
+| `logo` | Logo ou symbole du site |
+| `banner` | Image d'en-tête (Réglages), vide si aucune |
+| `nav` | Liens du menu principal |
+| `sidebar_left`, `sidebar_right` | Colonnes latérales (Widgets), vides si aucune |
+| `footer` | Contenu du pied de page (liens légaux, flux, langues) |
+
+**Variables** (texte échappé), à écrire `{{nom}}` : `site.title`, `site.description`, `site.url`, `site.lang`, `year`, `path`, `page.title`, `layout_class` (classes de mise en page, à placer dans le `class` de l'élément qui entoure colonnes et contenu), `theme.url` (`/themes/<id>/`, pour `<img src="{{theme.url}}assets/logo.png">`).
+
+**Conditions** : `{{#if nom}}…{{else}}…{{/if}}` et `{{#unless nom}}…{{/unless}}`, sur un emplacement ou `site.description`. Un bloc doit s'ouvrir et se fermer dans le même élément. Commentaire : `{{! texte }}`.
+
+**HTML autorisé** : `a article aside b br div em figure figcaption footer form h1-h6 header hr i img input label li main nav ol p picture section small source span strong time ul`, avec les attributs `class id lang dir role title href src alt width height loading for name type placeholder maxlength action method rel srcset sizes media datetime`, `aria-*` et `data-*`. Adresses : relatives, ancres, `https:`, `mailto:`, `tel:` (ou commençant par `{{site.url}}`, `{{theme.url}}`, `{{path}}`). Seul formulaire permis : la recherche (`action="/recherche/" method="get"`). **Refusés** : `script`, `style`, `iframe`, `object`, `embed`, `svg`, `button`, `link`, `meta`, `base`, attributs `on…` et `style`, `javascript:`, `data:` (sauf petites images).
+
+**Pourquoi cette rigueur.** Le gabarit est analysé, contrôlé, puis **réécrit en HTML canonique** à partir de l'arbre analysé : c'est cette version qui est servie. Une écriture tordue qu'un navigateur interpréterait autrement ne peut donc pas passer, et le contenu du thème ne peut produire ni script ni ressource externe chez vos lecteurs.
+
+### Exemple minimal
+
+`layout.html` :
+
+```html
+<div class="wrap {{layout_class}}">
+<header><a href="/" class="brand">{{{logo}}} {{site.title}}</a><nav aria-label="Principal">{{{nav}}}</nav></header>
+<main id="main">{{{content}}}</main>
+{{#if sidebar_right}}<aside>{{{sidebar_right}}}</aside>{{/if}}
+<footer>{{{footer}}}</footer>
+</div>
+```
+
+`style.css` :
+
+```css
+.layout { max-width: 42rem; margin: 0 auto; }
+header { display: flex; gap: 1rem; align-items: center; }
+```
+
+Un thème sans `layout.html` (style seul) garde la structure de Classic.
+
+## Sous le capot
+
+`lib/theme.mjs` (moteur de gabarits, validation ; fonctions pures), `lib/themes.mjs` (thèmes sur disque : livrés dans `themes/`, importés dans `data/themes/`, actif dans `config/theme.json`), `server/extensions.mjs` (pages et import). Classic est lui-même un thème (`themes/classic/`), rendu par le même moteur : la sortie du site est identique, octet pour octet, à celle d'avant l'existence des thèmes. Le site généré contient `dist/themes/<id>/` (feuille de style et images du thème actif, jamais le gabarit). Le slug `themes` est réservé.

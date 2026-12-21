@@ -27,7 +27,7 @@ const BASE = [
     { area: "comments", label: "Commentaires", badge: "pending" }, { area: "feedback", label: "Avis" }, { area: "newsletter", label: "Newsletter" }, { area: "emails", label: "E-mails" }] },
   { id: "apparence", label: "Apparence", icon: "brush", items: [{ area: "themes", label: "Thèmes" }, { area: "widgets", label: "Widgets" }, { area: "menu", label: "Menus du site" }] },
   { id: "extensions", label: "Extensions", icon: "puzzle", area: "extensions" },
-  { id: "outils", label: "Outils", icon: "tool", items: [{ area: "migration", label: "Migration WordPress" }, { area: "transfer", label: "Export / import" }] },
+  { id: "outils", label: "Outils", icon: "tool", items: [{ area: "transfer", label: "Export / import" }] },
   { id: "utilisateurs", label: "Utilisateurs", icon: "users", items: [{ area: "users", label: "Comptes" }, { area: "profile", label: "Mon profil" }] },
   { id: "reglages", label: "Réglages", icon: "cog", items: [{ area: "settings", label: "Général" }, { area: "langues", label: "Langues" }, { area: "monetisation", label: "Monétisation" }] },
   { id: "securite", label: "Sécurité", icon: "shield", items: [{ area: "securite", label: "Accès et sécurité" }, { area: "waf", label: "Pare-feu (WAF)" }, { area: "cache", label: "Cache et CDN" }, { area: "sauvegardes", label: "Sauvegardes" }] },
@@ -36,25 +36,36 @@ const BASE = [
 
 const ID = /^[a-z][a-z0-9-]{1,30}$/, AREA = /^[a-z][a-z0-9-]{1,30}$/;
 const plugins = [];   // entrées ajoutées par des extensions : { group, item, order }
+const provided = [];  // entrées des plugins livrés actifs (voir lib/plugins.mjs)
 
 // Ajout d'une entrée par une extension. group = id d'un groupe existant (« outils », « reglages »…) ou id d'un nouveau groupe créé à la volée.
 // Les valeurs sont validées ici : une extension ne peut ni injecter de HTML, ni pointer hors de l'administration.
-export function registerMenuItem(group, { area, label, href, order = 100, icon = "puzzle", groupLabel }) {
+function normalise(group, { area, label, href, order = 100, icon = "puzzle", groupLabel }) {
   if (!ID.test(String(group)) || !AREA.test(String(area))) throw new Error("Entrée de menu invalide (identifiants : a-z, 0-9, tirets).");
   const text = String(label || "").trim();
   if (!text || text.length > 40 || /[<>&"]/.test(text)) throw new Error("Libellé de menu invalide (40 caractères, sans < > & \").");
   if (href !== undefined && !/^\/admin\/[a-z0-9][a-z0-9/-]{0,80}$/.test(href)) throw new Error("Adresse de menu invalide : elle doit rester dans /admin/.");
   if (!ICONS[icon]) throw new Error(`Icône inconnue : ${icon}`);
-  if ([...BASE, ...plugins.map((p) => p.item)].some((x) => x.area === area || x.items?.some((i) => i.area === area)) ) throw new Error(`La rubrique « ${area} » existe déjà.`);
-  plugins.push({ group, item: { area, label: text, href }, order: Number(order) || 100, icon, groupLabel: groupLabel ? String(groupLabel).slice(0, 30) : "" });
+  return { group, item: { area, label: text, href }, order: Number(order) || 100, icon, groupLabel: groupLabel ? String(groupLabel).slice(0, 30) : "" };
 }
-export const resetMenuPlugins = () => { plugins.length = 0; };   // tests
+const taken = (area) => [...BASE, ...plugins.map((p) => p.item), ...provided.map((p) => p.item)].some((x) => x.area === area || x.items?.some((i) => i.area === area));
+export function registerMenuItem(group, opts) {
+  const e = normalise(group, opts);
+  if (taken(e.item.area)) throw new Error(`La rubrique « ${e.item.area} » existe déjà.`);
+  plugins.push(e);
+}
+// Entrées des plugins livrés actifs : remplacées en bloc à chaque activation ou désactivation (le registre ci-dessus reste pour les extensions futures).
+export function provideMenu(list) {
+  const next = list.map((o) => normalise(o.group, o));
+  provided.length = 0; provided.push(...next);
+}
+export const resetMenuPlugins = () => { plugins.length = 0; provided.length = 0; };   // tests
 
 // Modèle prêt à afficher, filtré par droits : [{ id, label, icon, href?, items?, open, cur, badge }]
 // active : rubrique courante ; pending : nombre de commentaires à modérer ; can(area) : droit de l'utilisateur.
 export function menuModel({ active, pending = 0, can }) {
   const groups = BASE.map((g) => (g.items ? { ...g, items: [...g.items] } : { ...g }));
-  for (const p of [...plugins].sort((a, b) => a.order - b.order)) {
+  for (const p of [...plugins, ...provided].sort((a, b) => a.order - b.order)) {
     let g = groups.find((x) => x.id === p.group);
     if (!g) { g = { id: p.group, label: p.groupLabel || p.group, icon: p.icon, items: [] }; groups.splice(groups.length - 1, 0, g); }   // avant « Suivi »
     if (!g.items) g.items = [{ area: g.area, label: g.label }], delete g.area;
@@ -71,4 +82,4 @@ export function menuModel({ active, pending = 0, can }) {
   }
   return out;
 }
-export const allAreas = () => [...BASE.flatMap((g) => (g.items ? g.items.map((i) => i.area) : [g.area])), ...plugins.map((p) => p.item.area)];
+export const allAreas = () => [...BASE.flatMap((g) => (g.items ? g.items.map((i) => i.area) : [g.area])), ...plugins.map((p) => p.item.area), ...provided.map((p) => p.item.area)];

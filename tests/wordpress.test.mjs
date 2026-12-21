@@ -15,10 +15,10 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const cdata = (s) => `<![CDATA[${s}]]>`;
 const item = (o) => `<item><title>${cdata(o.title || "")}</title><link>${o.link || ""}</link><dc:creator>${cdata("admin")}</dc:creator><content:encoded>${cdata(o.html || "")}</content:encoded>
 <excerpt:encoded>${cdata(o.excerpt || "")}</excerpt:encoded><wp:post_id>${o.id}</wp:post_id><wp:post_date>${o.date || "2020-05-12 14:30:00"}</wp:post_date><wp:post_name>${cdata(o.name || "")}</wp:post_name>
-<wp:status>${cdata(o.status || "publish")}</wp:status><wp:post_type>${cdata(o.type || "post")}</wp:post_type><wp:post_parent>${o.parent || 0}</wp:post_parent><wp:comment_status>${cdata(o.cstatus || "open")}</wp:comment_status>
+<wp:status>${cdata(o.status || "publish")}</wp:status><wp:post_password>${cdata(o.password || "")}</wp:post_password><wp:is_sticky>${o.sticky ? 1 : 0}</wp:is_sticky><wp:post_type>${cdata(o.type || "post")}</wp:post_type><wp:post_parent>${o.parent || 0}</wp:post_parent><wp:comment_status>${cdata(o.cstatus || "open")}</wp:comment_status>
 ${(o.cats || []).map(([d, n, nice]) => `<category domain="${d}" nicename="${nice}">${cdata(n)}</category>`).join("")}${o.thumb ? `<wp:postmeta><wp:meta_key>${cdata("_thumbnail_id")}</wp:meta_key><wp:meta_value>${cdata(o.thumb)}</wp:meta_value></wp:postmeta>` : ""}
 ${o.url ? `<wp:attachment_url>${cdata(o.url)}</wp:attachment_url>` : ""}${(o.comments || []).map((c) => `<wp:comment><wp:comment_id>${c.id}</wp:comment_id><wp:comment_author>${cdata(c.author)}</wp:comment_author><wp:comment_author_email>${cdata("x@example.com")}</wp:comment_author_email>
-<wp:comment_date_gmt>${c.date || "2020-05-13 08:00:00"}</wp:comment_date_gmt><wp:comment_content>${cdata(c.body)}</wp:comment_content><wp:comment_approved>${cdata(c.ok ?? "1")}</wp:comment_approved><wp:comment_type>${cdata(c.type ?? "comment")}</wp:comment_type><wp:comment_parent>${c.parent || 0}</wp:comment_parent></wp:comment>`).join("")}</item>`;
+<wp:comment_date>${c.local || "2020-05-13 10:00:00"}</wp:comment_date><wp:comment_date_gmt>${c.gmt ?? c.date ?? "2020-05-13 08:00:00"}</wp:comment_date_gmt><wp:comment_content>${cdata(c.body)}</wp:comment_content><wp:comment_approved>${cdata(c.ok ?? "1")}</wp:comment_approved><wp:comment_type>${cdata(c.type ?? "comment")}</wp:comment_type><wp:comment_parent>${c.parent || 0}</wp:comment_parent></wp:comment>`).join("")}</item>`;
 const wxr = (items) => `<?xml version="1.0" encoding="UTF-8" ?><rss version="2.0" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:wp="http://wordpress.org/export/1.2/">
 <channel><title>Mon vieux blog</title><link>https://old.example.org</link><language>fr-FR</language><wp:wxr_version>1.2</wp:wxr_version>${items.join("\n")}</channel></rss>`;
 
@@ -26,13 +26,16 @@ const SITE = "https://old.example.org", UP = `${SITE}/wp-content/uploads/2020/05
 const FIXTURE = wxr([
   item({ id: 10, title: "Premier &amp; meilleur", name: "premier", link: `${SITE}/2020/05/premier/`, thumb: 20, cats: [["category", "Uncategorized", "uncategorized"], ["post_tag", "Cuisine", "cuisine"], ["category", "Voyages", "voyages"]],
     html: `<p>Salut <strong>monde</strong></p>\n<p><a href="${UP}/photo.jpg"><img src="${UP}/photo-300x200.jpg" alt="Photo"></a></p>\n<p>Voir <a href="${SITE}/2020/06/deuxieme/">l'autre</a> et <a href="${SITE}/?p=11">encore</a></p>\n<p><img src="http://old.example.org/wp-content/uploads/2020/05/ancien.png" alt=""></p><p><img src="https://autre.example.net/x.png" alt="ailleurs"></p>`,
-    comments: [{ id: 1, author: "Léa", body: "Super <b>article</b> !" }, { id: 2, author: "Max", body: "Merci Léa", parent: 1, date: "2020-05-14 09:00:00" }, { id: 3, author: "Spam", body: "acheter pas cher", ok: "0" }, { id: 4, author: "Ping", body: "pingback", type: "pingback" }] }),
+    comments: [{ id: 1, author: "Léa", body: "Super <b>article</b> !" }, { id: 2, author: "Max", body: "Merci Léa", parent: 1, date: "2020-05-14 09:00:00" }, { id: 3, author: "Spam", body: "acheter pas cher", ok: "0" }, { id: 4, author: "Ping", body: "pingback", type: "pingback" }, { id: 5, author: "Zoé", body: 'Voir <a href="https://zoe.example/page">mon site</a> !', gmt: "0000-00-00 00:00:00", local: "2020-05-15 10:00:00" }] }),
   item({ id: 11, title: "Deuxième", name: "deuxieme", link: `${SITE}/2020/06/deuxieme/`, date: "2020-06-01 10:00:00", html: "<p>Texte du deuxième article, assez long pour servir de description automatique à l'article.</p>" }),
   item({ id: 12, title: "Brouillon secret", name: "brouillon", status: "draft", html: "<p>pas encore</p>" }),
   item({ id: 13, title: "Programmé", name: "programme", status: "future", date: "2099-01-02 08:15:00", html: "<p>demain</p>" }),
   item({ id: 14, title: "À la corbeille", name: "corbeille", status: "trash", html: "<p>x</p>" }),
   item({ id: 15, title: "Admin réservé", name: "admin", html: "<p>adresse réservée</p>" }),
   item({ id: 16, title: "Bienvenue WP", name: "bienvenue", html: "<p>Contenu WordPress</p>" }),
+  item({ id: 18, title: "Secret", name: "secret", password: "mdp", html: "<p>réservé</p>" }),
+  item({ id: 19, title: "Épinglé", name: "epingle", sticky: true, html: "<p>en haut</p>" }),
+  item({ id: 21, title: "T".repeat(250), name: "long-titre", html: "<p>titre très long</p>" }),
   item({ id: 17, title: "Accent", name: "caf%c3%a9-cr%c3%a8me", html: "<p>accents</p>" }),
   item({ id: 30, title: "À propos", type: "page", name: "mes-projets", link: `${SITE}/mes-projets/`, html: "<p>Qui suis-je ?</p>" }),
   item({ id: 20, title: "photo", type: "attachment", status: "inherit", url: `${UP}/photo.jpg`, parent: 10 }),
@@ -54,11 +57,13 @@ test("XML : CDATA, entités, commentaires, balises auto-fermantes ; refus des en
 test("WXR : articles, pages, brouillons, corbeille, étiquettes, catégories, vignette, commentaires, adresses percent-encodées", () => {
   const w = parseWxr(FIXTURE);
   assert.equal(w.site.title, "Mon vieux blog"); assert.equal(w.site.link, SITE);
-  assert.equal(w.posts.length, 7); assert.equal(w.pages.length, 1); assert.equal(w.skipped.trash, 1); assert.equal(w.other.nav_menu_item, 1);
+  assert.equal(w.posts.length, 10); assert.equal(w.pages.length, 1); assert.equal(w.skipped.trash, 1); assert.equal(w.other.nav_menu_item, 1);
   const p = w.posts.find((x) => x.id === 10);
   assert.equal(p.title, "Premier & meilleur"); assert.equal(p.date, "2020-05-12"); assert.equal(p.time, "14:30"); assert.deepEqual(p.tags, ["Cuisine"]); assert.deepEqual(p.categories, ["Voyages"]);
   assert.equal(p.thumb, 20); assert.equal(w.attachments.get(20).url, `${UP}/photo.jpg`);
-  assert.equal(p.comments.length, 3, "pingback ignoré"); assert.equal(p.comments.filter((c) => c.approved).length, 2);
+  assert.equal(p.comments.length, 4, "pingback ignoré"); assert.equal(p.comments.filter((c) => c.approved).length, 3);
+  assert.equal(w.posts.find((x) => x.id === 18).password, true); assert.equal(w.posts.find((x) => x.id === 19).sticky, true);
+  const z = p.comments.find((c) => c.id === 5); assert.equal(z.ts, Date.parse("2020-05-15T10:00:00Z") / 1000, "date GMT nulle : date locale"); assert.equal(z.body, "Voir mon site (https://zoe.example/page) !");
   assert.equal(w.posts.find((x) => x.id === 17).slug, "cafe-creme");
   assert.throws(() => parseWxr("<rss><channel><title>x</title></channel></rss>"), /version WXR/);
   assert.throws(() => parseWxr("<html></html>"), /export WordPress/);
@@ -105,6 +110,32 @@ test("Conversion : le Markdown produit se rend sans HTML brut, les débuts de li
   for (const bad of ['<img src=x onerror=alert(1)>', "<svg onload=alert(1)>", "<iframe srcdoc='<script>1</script>'>", '<a href="  javascript:1">x</a>', "<form action=x><input></form>"]) assert.doesNotMatch(markdown(md(bad)), /onerror|onload|srcdoc|javascript:|<script|<form/i, bad);
 });
 
+test("Conversion : contenu WordPress réel (blocs Gutenberg, images en chargement différé, CDN, fins de ligne Windows)", () => {
+  const U = `${SITE}/wp-content/uploads/2023/01`;
+  const html = `<!-- wp:image {"id":5} --><figure class="wp-block-image size-large"><img src="${U}/a-1024x683.jpg" alt="Alt A" class="wp-image-5"/><figcaption class="wp-element-caption">Légende A</figcaption></figure><!-- /wp:image -->
+<!-- wp:gallery --><figure class="wp-block-gallery has-nested-images columns-2"><!-- wp:image --><figure class="wp-block-image"><img src="${U}/g1.jpg" alt="G1"/></figure><!-- /wp:image --><!-- wp:image --><figure class="wp-block-image"><img src="${U}/g2.jpg" alt="G2"/></figure><!-- /wp:image --></figure><!-- /wp:gallery -->
+<!-- wp:heading {"level":3} --><h3 class="wp-block-heading">Sous-titre</h3><!-- /wp:heading --><!-- wp:quote --><blockquote class="wp-block-quote"><p>Citation</p><cite>Auteur</cite></blockquote><!-- /wp:quote -->
+<!-- wp:embed --><figure class="wp-block-embed is-type-video"><div class="wp-block-embed__wrapper">\nhttps://www.youtube.com/watch?v=abcdefghijk\n</div></figure><!-- /wp:embed -->
+<!-- wp:columns --><div class="wp-block-columns"><div class="wp-block-column"><p>Col 1</p></div><div class="wp-block-column"><p>Col 2</p></div></div><!-- /wp:columns -->
+<!-- wp:buttons --><div class="wp-block-buttons"><div class="wp-block-button"><a class="wp-block-button__link" href="https://x.example/achat">Acheter</a></div></div><!-- /wp:buttons -->
+<!-- wp:file --><div class="wp-block-file"><a href="${U}/doc.pdf">Document</a><a href="${U}/doc.pdf" class="wp-block-file__button" download>Télécharger</a></div><!-- /wp:file -->
+<!-- wp:preformatted --><pre class="wp-block-preformatted">ligne 1<br>ligne 2</pre><!-- /wp:preformatted --><!-- wp:details --><details><summary>Résumé</summary><p>Détail</p></details><!-- /wp:details -->
+<!-- wp:list --><ul><!-- wp:list-item --><li>Un</li><!-- /wp:list-item --><!-- wp:list-item --><li>Deux<ul><li>Sous</li></ul></li><!-- /wp:list-item --></ul><!-- /wp:list -->
+<p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" data-src="${U}/lazy.jpg" alt="Paresseuse" class="lazyload"><noscript><img src="${U}/lazy.jpg" alt="Paresseuse"></noscript></p>
+<p><img src="//i0.wp.com/old.example.org/wp-content/uploads/2023/01/cdn.jpg?resize=300%2C200&amp;ssl=1" alt="CDN"></p>`.replace(/\n/g, "\r\n");
+  const r = htmlToMarkdown(html, { base: SITE }), m = r.markdown;
+  assert.match(m, new RegExp(`^!\\[Alt A\\]\\(${U.replace(/[/.]/g, "\\$&")}/a-1024x683\\.jpg\\)\\n\\n\\*Légende A\\*`));
+  assert.match(m, /:::gallery\n!\[G1\]\([^)]*g1\.jpg\)\n!\[G2\]\([^)]*g2\.jpg\)\n:::/); assert.match(m, /### Sous-titre/); assert.match(m, /> Citation\n>\n> \*Auteur\*/);
+  assert.match(m, /\nhttps:\/\/www\.youtube\.com\/watch\?v=abcdefghijk\n/); assert.match(m, /Col 1\n\nCol 2/); assert.match(m, /\[Acheter\]\(https:\/\/x\.example\/achat\)/);
+  assert.equal((m.match(/doc\.pdf/g) || []).length, 1, "le bouton « Télécharger » ne double pas le lien du fichier");
+  assert.match(m, /```\nligne 1\nligne 2\n```/); assert.match(m, /Résumé\n\nDétail/); assert.match(m, /- Un\n- Deux\n  - Sous/);
+  assert.match(m, /!\[Paresseuse\]\([^)]*lazy\.jpg\)/, "l'image en chargement différé n'est pas perdue (data: ignoré, data-src utilisé)"); assert.equal((m.match(/lazy\.jpg/g) || []).length, 1, "pas de doublon avec le <noscript>");
+  assert.match(m, /!\[CDN\]\(https:\/\/i0\.wp\.com\/[^)]*cdn\.jpg\?resize=300%2C200&ssl=1\)/);
+  assert.ok(r.images.some((u) => u.endsWith("/lazy.jpg")) && r.images.length === 5);
+  audit(markdown(m), "rendu du contenu converti");
+});
+function audit(html, ctx) { assert.doesNotMatch(html.replace(/<(\/?)(h\d|p|ul|ol|li|blockquote|figure|figcaption|em|strong|a|img|div|table|thead|tbody|tr|th|td|pre|code|span|aside|hr|details|summary)\b[^>]*>/g, ""), /[<>]/, `${ctx} : HTML non échappé`); }
+
 // ---------- Import complet, dans une copie isolée du projet ----------
 const copy = realpathSync(mkdtempSync(join(tmpdir(), "mdcms-wp-")));
 cpSync(ROOT, copy, { recursive: true, filter: (s) => !/[\\/](node_modules|\.git|\.github|data|dist|releases|\.env[^\\/]*|\.admin-initial[^\\/]*)$/.test(s) });
@@ -139,9 +170,9 @@ test("Import : adresses, images (originales, une seule fois), liens internes, co
   const stdout = execFileSync(process.execPath, ["--no-warnings", "driver.mjs"], { cwd: copy, env, encoding: "utf8" });
   const [first, cm, second] = JSON.parse(stdout.split("RESULT")[1]);
   assert.equal(first.job, "done", JSON.stringify(first.report.errors));
-  assert.deepEqual(first.analysis.posts, 7); assert.ok(first.conflicts.posts.includes("bienvenue"));
+  assert.deepEqual(first.analysis.posts, 10); assert.ok(first.conflicts.posts.includes("bienvenue"));
   const slugs = first.report.created.map((c) => c.slug).sort();
-  assert.deepEqual(slugs, ["admin-2", "cafe-creme", "deuxieme", "mes-projets", "premier", "programme"], "brouillon et corbeille exclus ; « admin » réservé → admin-2");
+  assert.deepEqual(slugs, ["admin-2", "cafe-creme", "deuxieme", "epingle", "long-titre", "mes-projets", "premier", "programme"], "brouillon, corbeille et article protégé exclus ; « admin » réservé → admin-2");
   assert.deepEqual(first.report.skipped.map((s) => s.slug), ["bienvenue"]);
   // images : l'original est demandé (pas la miniature -300x200), une seule fois ; http → https ; l'hôte étranger n'est pas téléchargé
   assert.ok(first.calls.includes(`${UP}/photo.jpg`)); assert.ok(!first.calls.some((c) => /300x200|autre\.example/.test(c)), first.calls.join(" "));
@@ -153,18 +184,20 @@ test("Import : adresses, images (originales, une seule fois), liens internes, co
   assert.match(post, /\[l'autre\]\(\/deuxieme\/\) et \[encore\]\(\/deuxieme\/\)/, "liens internes réécrits (permalien et ?p=ID)");
   assert.match(post, /!\[\]\(\/media\/ancien-[0-9a-f]{6}\.webp\)/);   // http:// remis en https://
   assert.match(readFileSync(join(copy, "posts", "deuxieme.md"), "utf8"), /description: Texte du deuxième article/); assert.match(post, /!\[ailleurs\]\(https:\/\/autre\.example\.net\/x\.png\)/);
+  assert.ok(!existsSync(join(copy, "posts", "secret.md")), "article protégé par mot de passe : jamais importé publiquement");
+  assert.match(readFileSync(join(copy, "posts", "epingle.md"), "utf8"), /pinned: true/); assert.ok(/^title: T{200}$/m.test(readFileSync(join(copy, "posts", "long-titre.md"), "utf8")), "titre ramené à 200 caractères");
   assert.match(readFileSync(join(copy, "posts", "programme.md"), "utf8"), /date: 2099-01-02\ntime: 08:15/); assert.doesNotMatch(readFileSync(join(copy, "posts", "programme.md"), "utf8"), /draft/);
   assert.match(readFileSync(join(copy, "pages", "mes-projets.md"), "utf8"), /^---\ntitle: À propos\norder: 99/);
   assert.ok(!existsSync(join(copy, "posts", "brouillon.md")) && !existsSync(join(copy, "posts", "corbeille.md")));
   assert.equal(first.bienvenueTouched, false, "« bienvenue » existant intact avec la politique « ne pas toucher »");
   // commentaires : approuvés seulement, réponse rattachée, e-mail non conservé, texte nettoyé
-  assert.equal(cm.comments.length, 2); assert.equal(cm.comments[0].body, "Super article !"); assert.equal(cm.comments[0].email, null);
+  assert.equal(cm.comments.length, 3); assert.equal(cm.comments[0].body, "Super article !"); assert.equal(cm.comments[0].email, null);
   assert.equal(cm.comments[0].status, "approved"); assert.equal(cm.comments[1].parent_id > 0, true); assert.equal(cm.comments[0].created_at, Date.parse("2020-05-13T08:00:00Z") / 1000);
   // anciennes adresses
   assert.deepEqual(JSON.parse(readFileSync(join(copy, "config", "redirects.json"), "utf8")), { "/2020/05/premier/": "/premier/", "/2020/06/deuxieme/": "/deuxieme/" });
   assert.ok(!existsSync(join(copy, "data", "migration", "export.xml")), "le fichier d'export est supprimé après l'import");
   // 2e passage en mode « remplacer » (fichier renvoyé) : pas de commentaire en double, l'existant est remplacé
-  assert.equal(second.comments2, 2); assert.equal(second.state2.state, "done", JSON.stringify(second.state2.report.errors));
+  assert.equal(second.comments2, 3); assert.equal(second.state2.state, "done", JSON.stringify(second.state2.report.errors));
   assert.equal(second.bienvenueReplaced, true); assert.ok(second.state2.report.replaced.some((c) => c.slug === "premier") && second.state2.report.replaced.some((c) => c.slug === "bienvenue"));
 });
 
@@ -173,6 +206,7 @@ test("Serveur : accès réservé à l'administrateur, envoi et import par l'inte
   for (const s of ["premier", "deuxieme", "programme", "cafe-creme", "admin-2", "admin-3", "bienvenue-2"]) rmSync(join(copy, "posts", `${s}.md`), { force: true });
   rmSync(join(copy, "pages", "mes-projets.md"), { force: true }); rmSync(join(copy, "config", "redirects.json"), { force: true }); rmSync(join(copy, "data", "migration"), { recursive: true, force: true });
   const port = await new Promise((r) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); }), site = `http://127.0.0.1:${port}`;
+  mkdirSync(join(copy, "config"), { recursive: true }); writeFileSync(join(copy, "config", "plugins.json"), JSON.stringify({ active: { "wordpress-import": true } }));   // plugin livré, désactivé par défaut : activé pour ce test
   const child = spawn(process.execPath, ["--no-warnings", join(copy, "server", "server.mjs")], { cwd: copy, env: { ...env, PORT: String(port), SITE_URL: site } }); let log = "";
   child.stdout.on("data", (d) => (log += d)); child.stderr.on("data", (d) => (log += d)); t.after(() => child.kill("SIGTERM"));
   for (let i = 0; i < 100 && !/en écoute/.test(log); i++) await new Promise((r) => setTimeout(r, 100));
@@ -193,7 +227,7 @@ test("Serveur : accès réservé à l'administrateur, envoi et import par l'inte
   // envoi invalide, jeton absent, puis valide (XML puis .gz)
   assert.equal((await up("<html>pas wordpress</html>")).status, 400);
   assert.equal((await up(FIXTURE, { "x-csrf": "faux" })).status, 403);
-  let r = await up(gzipSync(Buffer.from(FIXTURE))); assert.equal(r.status, 200); const j = await r.json(); assert.equal(j.analysis.counts.posts, 7); assert.deepEqual(j.analysis.counts.comments, 2);
+  let r = await up(gzipSync(Buffer.from(FIXTURE))); assert.equal(r.status, 200); const j = await r.json(); assert.equal(j.analysis.counts.posts, 10); assert.deepEqual(j.analysis.counts.comments, 3);
   assert.equal((await admin("/admin/migration/run", { method: "POST", body: "{}", headers: { "x-csrf": "faux" } })).status, 403);
   r = await admin("/admin/migration/run", { method: "POST", body: JSON.stringify({ posts: true, pages: true, comments: true, redirects: true, allDraft: true, onConflict: "rename" }), headers: { "content-type": "application/json" } });
   assert.equal(r.status, 202);

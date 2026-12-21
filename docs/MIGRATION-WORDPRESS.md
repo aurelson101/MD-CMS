@@ -1,13 +1,14 @@
 # Migrer un blog WordPress vers MD-CMS
 
-Rubrique **Migration WordPress** de l'administration (menu **Outils**). Elle convertit un export WordPress en articles et pages Markdown, copie les images, reprend les commentaires et redirige les anciennes adresses. Elle est **réservée à l'administrateur** et ne crée aucune page ni route publique : un visiteur ne voit rien, et le site n'est régénéré qu'à la fin de l'import.
+**Plugin livré avec MD-CMS, désactivé par défaut.** Activez-le dans **Extensions → Import WordPress** ; la rubrique **Outils → Migration WordPress** apparaît alors. Une fois l'import terminé, vous pouvez le désactiver (vos contenus importés restent ; voir [Extensions](EXTENSIONS.md)). Il convertit un export WordPress en articles et pages Markdown, copie les images, reprend les commentaires et redirige les anciennes adresses. Elle est **réservée à l'administrateur** et ne crée aucune page ni route publique : un visiteur ne voit rien, et le site n'est régénéré qu'à la fin de l'import.
 
 ## En bref
 
-1. Dans WordPress : **Outils → Exporter → Tout le contenu → Télécharger le fichier d'exportation** (un fichier `.xml`).
-2. Dans MD-CMS : **Outils → Migration WordPress** → choisir le fichier → **Analyser**. Rien n'est écrit à cette étape ; un résumé s'affiche (nombre d'articles, brouillons, commentaires, adresses déjà prises).
-3. Cocher les options → **Lancer l'import**. Une barre d'avancement s'affiche ; vous pouvez fermer la page, l'import continue sur le serveur.
-4. Relire le compte rendu, puis les articles dans **Articles**.
+1. Dans MD-CMS : **Extensions → Import WordPress → Activer**.
+2. Dans WordPress : **Outils → Exporter → Tout le contenu → Télécharger le fichier d'exportation** (un fichier `.xml`).
+3. Dans MD-CMS : **Outils → Migration WordPress** → choisir le fichier → **Analyser**. Rien n'est écrit à cette étape ; un résumé s'affiche (nombre d'articles, brouillons, commentaires, adresses déjà prises).
+4. Cocher les options → **Lancer l'import**. Une barre d'avancement s'affiche ; vous pouvez fermer la page, l'import continue sur le serveur.
+5. Relire le compte rendu, puis les articles dans **Articles**.
 
 L'ancien site doit rester en ligne pendant l'import : les images sont téléchargées depuis lui.
 
@@ -27,11 +28,13 @@ L'ancien site doit rester en ligne pendant l'import : les images sont téléchar
 | Commentaires approuvés (avec leurs réponses) | Commentaires approuvés ; **l'adresse e-mail n'est pas conservée** ; spam, en attente, pings et rétroliens ignorés |
 | Anciennes adresses (`/2021/05/mon-article/`) | Pages de redirection générées avec le site (voir plus bas) |
 | Brouillons, contenus privés | Importés **en brouillon**, invisibles des visiteurs (option) |
+| Articles protégés par mot de passe | **Jamais importés publiquement** : ignorés, ou importés en brouillon avec l'option « contenus privés » |
+| Articles épinglés (« mis en avant ») | Épinglés (`pinned`) |
 | Commentaires fermés (`comment_status`) | `comments: off` |
 
 ## Conversion HTML → Markdown
 
-Gérés : titres, paragraphes, gras, italique, barré, surligné, liens, images, listes (imbriquées), citations, code (langage détecté : `language-xxx`, `brush: xxx`), tableaux, séparateurs, vidéos YouTube/Vimeo (placées sur leur ligne, donc rendues en lien), marqueur « Lire la suite » (`<!--more-->`), contenu classique sans balises `<p>` (les lignes vides séparent les paragraphes).
+Gérés : blocs Gutenberg (image, galerie, citation, colonnes, boutons, fichier, liste, tableau, code, détails, embed…) comme contenu classique, **images en chargement différé** (`data-src`, `data-lazy-src`, `srcset`), images du CDN WordPress, fins de ligne Windows ; titres, paragraphes, gras, italique, barré, surligné, liens, images, listes (imbriquées), citations, code (langage détecté : `language-xxx`, `brush: xxx`), tableaux, séparateurs, vidéos YouTube/Vimeo (placées sur leur ligne, donc rendues en lien), marqueur « Lire la suite » (`<!--more-->`), contenu classique sans balises `<p>` (les lignes vides séparent les paragraphes).
 
 Limites, dues au Markdown de MD-CMS (voir `docs/UTILISATION.md`) :
 

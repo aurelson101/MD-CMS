@@ -9,7 +9,7 @@ Le menu est une **barre latérale à gauche**, organisée comme dans les CMS cou
 - Sur téléphone et tablette, la barre devient un tiroir ouvert par le bouton **Menu**.
 - Chaque rôle ne voit que ses rubriques : l'éditeur gère le contenu, le modérateur les commentaires, l'administrateur tout le reste. Masquer une entrée n'est qu'un confort : l'accès est de toute façon refusé côté serveur.
 - **Ctrl + K** (ou **/**) ouvre la recherche dans toute l'administration.
-- **Extensions** et **Thèmes** sont des rubriques préparées : l'emplacement existe, l'installation de contenu tiers viendra plus tard. Le menu est un registre (`server/menu.mjs`) auquel une extension ajoutera sa propre rubrique.
+- **Extensions** : plugins livrés avec MD-CMS, à activer ou désactiver (l'**Import WordPress** y est désactivé par défaut) ; l'import de plugins tiers est fermé pour des raisons de sécurité ([pourquoi](EXTENSIONS.md)). **Thèmes** : Classic est actif par défaut ; on peut importer, activer et supprimer d'autres thèmes ([guide](THEMES.md)).
 
 ## Écrire un article
 

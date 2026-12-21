@@ -1,0 +1,22 @@
+<a class="skip" href="#main">Aller au contenu</a>
+{{{announce}}}<header class="site-header">
+<div class="wrap masthead">
+<a href="/" class="brand">{{{logo}}} {{site.title}}</a>
+<p class="tagline">{{site.description}}</p>
+</div>
+{{#if banner}}<div class="wrap banner">{{{banner}}}</div>{{/if}}
+<div class="wrap menubar">
+<input type="checkbox" id="nav-toggle" class="nav-toggle" aria-label="Menu">
+<label for="nav-toggle" class="burger">Menu</label>
+<nav aria-label="Principal">{{{nav}}}</nav>
+<form class="search" role="search" action="/recherche/" method="get"><input type="search" name="q" placeholder="Rechercher…" aria-label="Rechercher" maxlength="80"></form>
+</div>
+</header>
+<div class="wrap {{layout_class}}">
+{{{sidebar_left}}}
+<main id="main">
+{{{content}}}
+</main>
+{{{sidebar_right}}}
+</div>
+<footer class="wrap">{{{footer}}}</footer>

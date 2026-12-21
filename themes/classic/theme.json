@@ -1,0 +1,8 @@
+{
+  "id": "classic",
+  "name": "Classic",
+  "version": "1.0.0",
+  "author": "MD-CMS",
+  "description": "Le thème par défaut : clair ou sombre selon l'appareil, en-tête, menu, colonnes latérales facultatives et pied de page.",
+  "license": "AGPL-3.0"
+}

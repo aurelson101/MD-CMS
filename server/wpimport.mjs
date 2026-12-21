@@ -73,7 +73,7 @@ export function createWpImport(D) {
     const err = (m) => { if (rep.errors.length < 60) rep.errors.push(m); };
 
     try {
-      const wanted = (it) => it.status === "publish" || it.status === "future" || (o.drafts && (it.status === "draft" || it.status === "pending")) || (o.private && it.status === "private");
+      const wanted = (it) => (it.password ? o.private : false) || (!it.password && (it.status === "publish" || it.status === "future")) || (o.drafts && (it.status === "draft" || it.status === "pending")) || (o.private && it.status === "private");
       const items = [...(o.posts ? wx.posts.filter(wanted).map((x) => ({ ...x, kind: "post" })) : []), ...(o.pages ? wx.pages.filter(wanted).map((x) => ({ ...x, kind: "page" })) : [])];
       if (!items.length) throw new Error("Rien à importer avec ces options.");
       const langs = new Set(allLanguages().map((l) => l.code)), used = new Set();
@@ -161,10 +161,10 @@ export function createWpImport(D) {
         try {
           const md = toMarkdown(prepared.get(it.id), { base, mapImg, mapLink, attachmentUrls: attUrls });
           const th = wx.attachments.get(it.thumb), cover = (th && local.get(th.url)) || (md.match(/!\[[^\]]*\]\((\/media\/[a-z0-9._-]+)\)/) || [])[1] || "";
-          const draft = Boolean(o.allDraft) || it.status === "draft" || it.status === "pending" || it.status === "private";
+          const draft = Boolean(o.allDraft) || it.password || it.status === "draft" || it.status === "pending" || it.status === "private";   // un contenu protégé par mot de passe n'est jamais publié tel quel
           if (mode === "replace" && readItem(it.kind, slug)) snapshot(it.kind, slug);
           saveItem(it.kind, {
-            slug, title: it.title || slug, date: it.date || todayParis(), time: it.kind === "post" && it.status === "future" ? it.time : "", description: describe(it, md),
+            slug, title: (it.title || slug).slice(0, 200), pinned: it.sticky ? "1" : "", date: it.date || todayParis(), time: it.kind === "post" && it.status === "future" ? it.time : "", description: describe(it, md),
             tags: [...it.tags, ...it.categories].slice(0, 15).join(", "), image: it.kind === "post" ? cover : "", order: it.order || 99, draft, comments: it.commentsOpen, body: md,
           });
           (mode === "replace" ? rep.replaced : rep.created).push({ slug, title: it.title, kind: it.kind, ...(mode === "renamed" ? { renamed: it.slug } : {}), ...(draft ? { draft: true } : {}) });

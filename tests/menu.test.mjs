@@ -18,7 +18,8 @@ const flat = (m) => m.flatMap((g) => (g.items ? g.items.map((i) => i.area) : [g.
 
 test("Menu : l'administrateur voit tout, l'éditeur et le modérateur seulement leurs rubriques", () => {
   const admin = flat(menuModel({ active: "", can: can("admin") }));
-  for (const a of ["dashboard", "posts", "comments", "themes", "extensions", "migration", "transfer", "users", "settings", "waf", "sauvegardes", "audit"]) assert.ok(admin.includes(a), a);
+  for (const a of ["dashboard", "posts", "comments", "themes", "extensions", "transfer", "users", "settings", "waf", "sauvegardes", "audit"]) assert.ok(admin.includes(a), a);
+  assert.ok(!admin.includes("migration"), "« Migration WordPress » n'apparaît que si le plugin est actif");
   const ed = flat(menuModel({ active: "", can: can("editor") })), mod = flat(menuModel({ active: "", can: can("moderator") }));
   assert.deepEqual(ed.filter((a) => !ROLE_AREAS.editor.has(a)), [], "l'éditeur ne voit aucune rubrique qui lui est refusée");
   assert.deepEqual(mod.filter((a) => !ROLE_AREAS.moderator.has(a)), []);
@@ -28,10 +29,10 @@ test("Menu : l'administrateur voit tout, l'éditeur et le modérateur seulement 
   assert.ok(menuModel({ active: "", can: can("moderator") }).every((g) => !g.items || g.items.length > 0), "pas de groupe vide");
 });
 test("Menu : le groupe de la rubrique courante est ouvert, la pastille de modération suit, chaque icône existe", () => {
-  const m = menuModel({ active: "migration", pending: 3, can: can("admin") });
+  const m = menuModel({ active: "transfer", pending: 3, can: can("admin") });
   assert.equal(m.find((g) => g.id === "outils").open, true); assert.equal(m.find((g) => g.id === "contenu").open, false);
   assert.equal(m.filter((g) => g.open).length, 1, "un seul groupe ouvert");
-  assert.equal(m.find((g) => g.id === "outils").items.find((i) => i.area === "migration").current, true);
+  assert.equal(m.find((g) => g.id === "outils").items.find((i) => i.area === "transfer").current, true);
   const ech = menuModel({ active: "", pending: 3, can: can("admin") }).find((g) => g.id === "echanges");
   assert.equal(ech.badge, 3); assert.equal(ech.items.find((i) => i.area === "comments").badge, 3); assert.equal(ech.items.find((i) => i.area === "feedback").badge, 0);
   assert.equal(menuModel({ active: "dashboard", can: can("admin") })[0].current, true);

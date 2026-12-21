@@ -21,6 +21,10 @@ export const MESSAGES = {
   "tr-deleted": "Traduction supprimée.",
   "tr-limit": "Trop de traductions demandées : réessayez dans une heure.",
   deleted: "Supprimé et site mis à jour.",
+  "plugin-on": "Plugin activé.",
+  "plugin-off": "Plugin désactivé.",
+  "theme-on": "Thème activé, site régénéré.",
+  "theme-del": "Thème supprimé.",
   bulk: "Action appliquée à la sélection, site mis à jour.",
   pw: "Mot de passe modifié.",
   avatar: "Photo mise à jour.",
@@ -833,16 +837,3 @@ ${links?.soft?.length ? `<details><summary>${links.soft.length} lien${links.soft
 ${issues.length ? "" : '<p class="flash ok">Aucun problème détecté.</p>'}
 ${block("Erreurs à corriger", "warn", by("error"))}${block("Avertissements (accessibilité, qualité)", "sched", by("warn"))}${block("Suggestions", "ok", by("info"))}`, ctx);
 };
-
-// Rubriques préparées pour les extensions et les thèmes : l'emplacement dans le menu et les pages existent, le chargement de contenu tiers pas encore.
-const MODULES = [["monetisation", "Monétisation", "Moteur d'affiliation (désactivé par défaut)"], ["waf", "Pare-feu (WAF)", "Règles nginx, détection et blocage"], ["cache", "Cache et CDN", "En-têtes, purge, Cloudflare / Bunny / Fastly"],
-  ["sauvegardes", "Sauvegardes", "Jeux locaux, destinations distantes chiffrées"], ["langues", "Langues", "Traductions et interface multilingue"], ["migration", "Migration WordPress", "Import d'un export WordPress"]];
-export const extensionsPage = (ctx) => layout("Extensions", `<div class="bar"><h1>Extensions</h1></div>
-<div class="card"><h2>Aucune extension installée</h2><p class="muted">Les extensions ajouteront des fonctions à MD-CMS (rubriques d'administration, blocs, intégrations) sans toucher au cœur du logiciel. Cette rubrique listera celles qui sont installées, pour les activer, les désactiver ou les supprimer. <strong>Le chargement d'extensions n'est pas encore disponible.</strong></p></div>
-<div class="card"><h2>Modules intégrés</h2><p class="muted">Ces fonctions sont déjà des modules séparés du cœur ; elles préfigurent ce que sera une extension.</p>
-<ul class="stack">${MODULES.map(([a, l, d]) => `<li><a href="/admin/${a}">${esc(l)}</a> <span class="muted">— ${esc(d)}</span></li>`).join("")}</ul></div>
-<div class="card"><h2>Pour les développeurs</h2><p class="muted">Le menu de l'administration est un registre (<code>server/menu.mjs</code>) : une extension y ajoute sa rubrique avec <code>registerMenuItem()</code>. Les entrées sont validées (libellé, adresse limitée à <code>/admin/</code>, icône) et réservées à l'administrateur tant que leur rubrique n'est pas déclarée dans les droits d'un autre rôle.</p></div>`, { ...ctx, active: "extensions" });
-
-export const themesPage = (ctx) => layout("Thèmes", `<div class="bar"><h1>Thèmes</h1></div>
-<div class="card"><h2>Thème actif : thème par défaut</h2><p class="muted">Clair ou sombre selon l'appareil du lecteur, typographie et mise en page de MD-CMS. Les couleurs, le logo et l'en-tête se règlent dans <a href="/admin/settings">Réglages</a>, la colonne latérale du site dans <a href="/admin/widgets">Widgets</a> et la navigation dans <a href="/admin/menu">Menus du site</a>.</p></div>
-<div class="card"><h2>Installer un thème</h2><p class="muted">L'installation de thèmes tiers n'est pas encore disponible. Cette rubrique permettra de les ajouter, de les activer et de les supprimer.</p></div>`, { ...ctx, active: "themes" });

@@ -18,7 +18,8 @@
 - Médiathèque : conversion WebP/AVIF, déclinaisons responsives, détection des doublons, import d'images par URL (protégé contre le SSRF).
 - Page **Qualité** : titres, textes alternatifs, liens internes cassés, avec correction en un clic.
 - Traduction anglaise assistée (Mistral, facultatif), relue avant publication.
-- **Migration WordPress** : import d'un export (articles, pages, images, commentaires, anciennes adresses redirigées) depuis l'administration, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md)).
+- **Thèmes** : Classic livré et actif, import d'autres thèmes (style et gabarits de page, vérifiés, sans code exécuté) ([guide](docs/THEMES.md)).
+- **Plugins livrés, activables** : **Import WordPress** (articles, pages, images, commentaires, anciennes adresses redirigées), désactivé par défaut, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
 
 **Lecteurs**
 - Thème clair/sombre, recherche locale tolérante aux fautes, mode hors ligne (service worker).
@@ -89,7 +90,9 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 | [Base de données](docs/BASE-DE-DONNEES.md) | SQLite, PostgreSQL ou MySQL : choix, migration, sauvegardes, tests |
 | [Configuration](docs/CONFIGURATION.md) | Variables `.env`, réglages de l'administration, e-mails |
 | [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
-| [Migration WordPress](docs/MIGRATION-WORDPRESS.md) | Importer un blog WordPress : articles, images, commentaires, anciennes adresses |
+| [Extensions](docs/EXTENSIONS.md) | Plugins livrés (activer, désactiver), pourquoi les plugins tiers sont fermés |
+| [Thèmes](docs/THEMES.md) | Classic, importer et activer un thème : format, gabarits, sécurité |
+| [Migration WordPress](docs/MIGRATION-WORDPRESS.md) | Plugin Import WordPress : articles, images, commentaires, anciennes adresses |
 | [Architecture](docs/ARCHITECTURE.md) | Fonctionnement interne, données, flux de publication |
 | [WAF](docs/WAF.md) | Pare-feu applicatif nginx |
 | [Cache et sauvegardes](docs/CACHE-BACKUP.md) | CDN, purge, sauvegardes et restauration |

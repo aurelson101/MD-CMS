@@ -28,6 +28,8 @@ import { createEdgeAdmin } from "../edge/admin.mjs";
 import { createBackupAdmin } from "../backup/admin.mjs";
 import { createLangAdmin } from "./langadmin.mjs";
 import { createWpImport } from "./wpimport.mjs";
+import { createExtensions } from "./extensions.mjs";
+import * as plugins from "../lib/plugins.mjs";
 import { createSecurityAdmin } from "./securityadmin.mjs";
 import { mapRequest, getSecurity, ipAllowed } from "./adminpath.mjs";
 import { createStatic } from "./static.mjs";
@@ -1446,6 +1448,9 @@ const backupAdmin = createBackupAdmin({ V, send, redirect, gate, ctxOf, csrfOk, 
 const secAdmin = createSecurityAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, clientIp, mfaMissing: async () => (await db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'admin' AND totp_enabled = 0").get()).n });
 const langAdmin = createLangAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, rebuild });
 const wpImport = createWpImport({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, json, audit, rebuild, db, sniff });
+const ext = createExtensions({ V, send, redirect, gate, ctxOf, csrfOk, readBody, json, audit, rebuild });
+ext.syncMenus();                                    // le menu reflète les plugins actifs
+const WP = "wordpress-import";                      // plugin livré : désactivé tant que l'administrateur ne l'active pas
 const wafAdmin = createWafAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, clientIp });
 
 // ---------- Monétisation (AurelSon Affiliate Engine) : rubrique d'administration, réservée à l'administrateur ----------
@@ -2032,7 +2037,8 @@ async function handleTransfer(req, res, sub) {
     return res.end(zip);
   }
   // Export WordPress (XML) : même route, qui accepte déjà les gros corps côté nginx ; analyse et options dans /admin/migration
-  if (req.headers["x-source"] === "wordpress") return wpImport.upload(req, res, s);
+  if (req.headers["x-source"] === "theme") return ext.uploadTheme(req, res, s);
+  if (req.headers["x-source"] === "wordpress") return plugins.isActive(WP) ? wpImport.upload(req, res, s) : json(res, 403, { error: "Plugin Import WordPress désactivé : activez-le dans Extensions." });
   // Import : le fichier ZIP est le corps de la requête ; options dans les en-têtes
   if (!csrfOk(req, s, null)) return json(res, 403, { error: "csrf" });
   const replace = req.headers["x-mode"] === "replace", withConfig = req.headers["x-config"] === "1";
@@ -2223,8 +2229,11 @@ async function route(req, res) {
   if (path === "/admin/sauvegardes" || path.startsWith("/admin/sauvegardes/")) return backupAdmin(req, res, path);
   if (path === "/admin/securite" || path.startsWith("/admin/securite/")) return secAdmin(req, res, path);
   if (path === "/admin/langues" || path.startsWith("/admin/langues/")) return langAdmin(req, res, path);
-  if (method === "GET" && (path === "/admin/extensions" || path === "/admin/themes")) { const s = await gate(req, res); if (!s) return; const ctx = await ctxOf(s); return send(res, 200, path === "/admin/themes" ? V.themesPage(ctx) : V.extensionsPage(ctx)); }
-  if (path === "/admin/migration" || path.startsWith("/admin/migration/")) return wpImport.handle(req, res, path);
+  if (path === "/admin/extensions" || path === "/admin/themes" || path.startsWith("/admin/extensions/") || path.startsWith("/admin/themes/")) return ext.handle(req, res, path);
+  if (path === "/admin/migration" || path.startsWith("/admin/migration/")) {
+    if (!plugins.isActive(WP)) { const s = await gate(req, res); if (!s) return; return send(res, 404, V.simplePage("Plugin désactivé", "L'import WordPress est un plugin livré avec MD-CMS, désactivé par défaut. Activez-le dans Extensions.", ["/admin/extensions", "Extensions"])); }
+    return wpImport.handle(req, res, path);
+  }
   if (path === "/admin/waf" || path.startsWith("/admin/waf/")) return wafAdmin(req, res, path);
   if (path === "/admin/monetisation" || path.startsWith("/admin/monetisation/")) return affAdmin(req, res, path);
   if (path === "/admin/quality/fix" && method === "POST") {

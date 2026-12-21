@@ -16,6 +16,7 @@ import { affiliatePlan, placeInBody } from "./affiliate/render.mjs";
 import { getWaf } from "./waf/config.mjs";
 import { robotsBlocked } from "./waf/bots.mjs";
 import { htaccess, hostingOf, edgeConfig } from "./edge/htaccess.mjs";
+import { loadActiveTheme, copyThemeAssets } from "./lib/themes.mjs";
 
 process.chdir(ROOT);
 const SITE = getSite();
@@ -36,6 +37,9 @@ const themeCss = ACCENT ? (() => {
   const css = ":root { --accent: " + ACCENT[0] + "; --accent2: " + ACCENT[1] + "; }\n@media (prefers-color-scheme: light) { :root:not([data-theme=\"dark\"]) { --accent: " + ACCENT[2] + "; --accent2: " + ACCENT[3] + "; } }\n:root[data-theme=\"light\"] { --accent: " + ACCENT[2] + "; --accent2: " + ACCENT[3] + "; }\n";
   return { css, v: createHash("md5").update(css).digest("hex").slice(0, 8) };
 })() : null;
+// Thème actif (Apparence → Thèmes) : gabarit de page et feuille de style. Un thème absent ou invalide n'empêche jamais de publier : repli sur Classic.
+const THEME = loadActiveTheme((m) => console.warn(m));
+const THEME_URL = `/themes/${THEME.manifest.id}/`;
 const PER_PAGE = Math.min(50, Math.max(1, Number(SITE.perPage) || 6));
 // Fonctionnalités optionnelles (Réglages) : toutes désactivées par défaut
 const FEAT = { start: SITE.features?.start?.enabled === true, suggest: SITE.features?.suggest === true, helpful: SITE.features?.helpful === true };
@@ -309,6 +313,17 @@ const announceBar = () => {
   const text = esc(a.text), url = a.url && /^(https?:\/\/[^\s"'<>]+|\/[^\s"'<>]*)$/.test(a.url) ? esc(a.url) : "";
   return `<div class="announce" role="note"><div class="wrap">${url ? `<a href="${url}">${text}</a>` : text}</div></div>\n`;
 };
+const footerHtml = () => `<span>© ${new Date().getFullYear()} ${esc(SITE.title)}${pages.some((x) => x.slug === "confidentialite") ? ' · <a href="/confidentialite/">Confidentialité</a>' : ""}${pages.some((x) => x.slug === "mentions-legales") ? ' · <a href="/mentions-legales/">Mentions légales</a>' : ""}${AFF.on && AFF.cfg.shop.enabled ? ' · <a href="/boutique/">Boutique</a>' : ""}${AFF.on && AFF.cfg.placements.hardwarePage ? ' · <a href="/materiel-recommande/">Matériel recommandé</a>' : ""}${AFF.on && AFF.cfg.legal.enabled && AFF.cfg.legal.footerLink ? ' · <a href="/programme-affiliation-amazon/">Programme Amazon</a>' : ""}</span><span><a href="/feed.xml">RSS</a> · <a href="/sitemap.xml">Plan du site</a> · <a href="/.well-known/security.txt">security.txt</a></span>${LANG_NAV}`;
+// Corps de la page (entre <body> et les scripts) : le gabarit du thème, rempli avec des emplacements produits ici, jamais par le thème
+const shell = (body, path, title) => {
+  const left = sidebarLeft(), right = sidebarRight();
+  return THEME.layout.render({
+    vars: { "site.title": SITE.title, "site.description": SITE.description, "site.url": SITE.url, "site.lang": SITE.lang, year: String(new Date().getFullYear()), path, "page.title": title, theme: "", "theme.url": THEME_URL,
+      layout_class: `layout${left ? "" : " no-left"}${right ? "" : " no-right"}` },
+    slots: { announce: announceBar(), logo: logoUrl ? `<img class="logo" src="${logoUrl}" alt="" height="36">` : '<span class="prompt">&gt;_</span>', banner: HEADER_IMG ? coverHtml(HEADER_IMG, null, "100vw", "") : "",
+      nav: menuHtml(path), sidebar_left: left, sidebar_right: right, content: body, footer: footerHtml() },
+  });
+};
 const pageRaw = ({ title, description, body, path, head = "", lang = SITE.lang }) => `<!doctype html>
 <html lang="${lang}"${dirAttr(lang)}>
 <head>
@@ -327,31 +342,10 @@ ${head}
 <script src="${jsUrl("/themetoggle.js")}"></script>
 <link rel="stylesheet" href="/style.css?v=${cssVersion}">
 ${(body + SIDE.left + SIDE.right).includes('class="aff') ? `<link rel="stylesheet" href="/aff.css?v=${hashOf("aff.css")}">\n` : ""}
-${themeCss ? `<link rel="stylesheet" href="/theme.css?v=${themeCss.v}">\n` : ""}${ADS ? `<meta name="adsense-client" content="${esc(ADS.client)}"><meta name="google-adsense-account" content="${esc(ADS.client)}">\n` : ""}
+${themeCss ? `<link rel="stylesheet" href="/theme.css?v=${themeCss.v}">\n` : ""}${THEME.css ? `<link rel="stylesheet" href="${THEME_URL}style.css?v=${THEME.cssHash}">\n` : ""}${ADS ? `<meta name="adsense-client" content="${esc(ADS.client)}"><meta name="google-adsense-account" content="${esc(ADS.client)}">\n` : ""}
 </head>
 <body>
-<a class="skip" href="#main">Aller au contenu</a>
-${announceBar()}<header class="site-header">
-<div class="wrap masthead">
-<a href="/" class="brand">${logoUrl ? `<img class="logo" src="${logoUrl}" alt="" height="36">` : '<span class="prompt">&gt;_</span>'} ${esc(SITE.title)}</a>
-<p class="tagline">${esc(SITE.description)}</p>
-</div>
-${HEADER_IMG ? `<div class="wrap banner">${coverHtml(HEADER_IMG, null, "100vw", "")}</div>` : ""}
-<div class="wrap menubar">
-<input type="checkbox" id="nav-toggle" class="nav-toggle" aria-label="Menu">
-<label for="nav-toggle" class="burger">Menu</label>
-<nav aria-label="Principal">${menuHtml(path)}</nav>
-<form class="search" role="search" action="/recherche/" method="get"><input type="search" name="q" placeholder="Rechercher…" aria-label="Rechercher" maxlength="80"></form>
-</div>
-</header>
-<div class="wrap layout${sidebarLeft() ? "" : " no-left"}${sidebarRight() ? "" : " no-right"}">
-${sidebarLeft()}
-<main id="main">
-${body}
-</main>
-${sidebarRight()}
-</div>
-<footer class="wrap"><span>© ${new Date().getFullYear()} ${esc(SITE.title)}${pages.some((x) => x.slug === "confidentialite") ? ' · <a href="/confidentialite/">Confidentialité</a>' : ""}${pages.some((x) => x.slug === "mentions-legales") ? ' · <a href="/mentions-legales/">Mentions légales</a>' : ""}${AFF.on && AFF.cfg.shop.enabled ? ' · <a href="/boutique/">Boutique</a>' : ""}${AFF.on && AFF.cfg.placements.hardwarePage ? ' · <a href="/materiel-recommande/">Matériel recommandé</a>' : ""}${AFF.on && AFF.cfg.legal.enabled && AFF.cfg.legal.footerLink ? ' · <a href="/programme-affiliation-amazon/">Programme Amazon</a>' : ""}</span><span><a href="/feed.xml">RSS</a> · <a href="/sitemap.xml">Plan du site</a> · <a href="/.well-known/security.txt">security.txt</a></span>${LANG_NAV}</footer>
+${shell(body, path, title)}
 ${["/top.js", FEAT.suggest && "/suggest.js", FEAT.helpful && body.includes('class="helpful"') && "/helpful.js", body.includes('class="code"') && "/code.js", body.includes('<article class="post"') && "/reader.js", body.includes('class="cform') && "/cpreview.js", body.includes('class="gallery"') && "/lightbox.js", RC && (body.includes('class="cform') || body.includes('data-rc=') || sidebarLeft().includes('data-rc=') || sidebarRight().includes('data-rc=')) && "/captcha.js", ADS && "/ads.js", (body + SIDE.left + SIDE.right).includes('data-aff="') && "/aff.js"].filter(Boolean).map((u) => `<script src="${jsUrl(u)}" defer></script>\n`).join("")}</body>
 </html>
 `;
@@ -443,6 +437,7 @@ rmSync(join(ROOT, ".og-tmp"), { recursive: true, force: true });
 if (existsSync(join(ROOT, "static"))) cpSync(join(ROOT, "static"), OUT, { recursive: true });
 if (existsSync(join(ROOT, "media"))) cpSync(join(ROOT, "media"), join(OUT, "media"), { recursive: true });
 if (themeCss) writeFileSync(join(OUT, "theme.css"), themeCss.css);
+copyThemeAssets(THEME, OUT);
 if (logoName) {
   mkdirSync(join(OUT, "assets"), { recursive: true });
   copyFileSync(join(DATA, "logo", logoName), join(OUT, "assets", logoName));
