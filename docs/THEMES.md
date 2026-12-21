@@ -80,6 +80,10 @@ header { display: flex; gap: 1rem; align-items: center; }
 
 Un thème sans `layout.html` (style seul) garde la structure de Classic.
 
+## Créer son thème à partir d'un thème existant
+
+Dans **Administration → Thèmes**, le bouton **Exporter (.zip)** de chaque thème télécharge son archive (manifeste, gabarit, feuille de style, images). Exportez **Classic**, décompressez, changez l'`id` et le `name` dans `theme.json`, modifiez `layout.html` et `style.css`, recompressez, puis importez : c'est le moyen le plus rapide de partir d'un gabarit qui fonctionne. L'archive exportée repasse par la même validation qu'un import.
+
 ## Sous le capot
 
 `lib/theme.mjs` (moteur de gabarits, validation ; fonctions pures), `lib/themes.mjs` (thèmes sur disque : livrés dans `themes/`, importés dans `data/themes/`, actif dans `config/theme.json`), `server/extensions.mjs` (pages et import). Classic est lui-même un thème (`themes/classic/`), rendu par le même moteur : la sortie du site est identique, octet pour octet, à celle d'avant l'existence des thèmes. Le site généré contient `dist/themes/<id>/` (feuille de style et images du thème actif, jamais le gabarit). Le slug `themes` est réservé.

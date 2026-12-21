@@ -117,6 +117,15 @@ test("Thèmes et plugins : import, activation, génération du site, repli sur C
   assert.match(await (await admin("/admin/themes")).text(), /Sobre<\/strong>/); assert.doesNotMatch(readDist("index.html"), /themes\/sobre/, "importer n'active pas");
   assert.equal((await db.get("SELECT COUNT(*) n FROM audit WHERE event = 'theme_import'")).n >= 1, true);
 
+  // Export : archive relisible par le validateur (aller-retour), assets compris ; identifiant invalide ou éditeur refusés
+  r = await admin("/admin/themes/export/sobre"); assert.equal(r.status, 200); assert.equal(r.headers.get("content-type"), "application/zip"); assert.match(r.headers.get("content-disposition"), /sobre\.zip/);
+  const exported = readZip(Buffer.from(await r.arrayBuffer())), names = exported.map((e) => e.name).sort();
+  assert.deepEqual(names, ["assets/fond.png", "layout.html", "style.css", "theme.json"]); assert.doesNotThrow(() => validatePackage(exported));
+  r = await admin("/admin/themes/export/classic"); assert.equal(r.status, 200);
+  const cl = readZip(Buffer.from(await r.arrayBuffer())); assert.ok(cl.some((e) => e.name === "layout.html") && cl.some((e) => e.name === "theme.json"));
+  assert.equal((await admin("/admin/themes/export/..%2f..%2f.env")).status, 404); assert.equal((await admin("/admin/themes/export/inconnu")).status, 404);
+  assert.notEqual((await editor("/admin/themes/export/classic")).status, 200, "réservé à l'administrateur");
+
   // Activation : le site est régénéré avec le gabarit, la feuille et les images du thème
   assert.equal((await admin("/admin/themes/activate", form({ id: "../classic" }))).headers.get("location").includes("e="), true);
   assert.equal((await admin("/admin/themes/activate", form({ id: "sobre" }))).status, 303);

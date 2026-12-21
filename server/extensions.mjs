@@ -6,10 +6,10 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { esc } from "../lib/markdown.mjs";
 import { listPlugins, findPlugin, setActive, isActive, activeMenus } from "../lib/plugins.mjs";
-import { listThemes, loadTheme, setActiveTheme, installTheme, removeTheme, validatePackage, activeThemeId } from "../lib/themes.mjs";
+import { listThemes, loadTheme, themeFiles, setActiveTheme, installTheme, removeTheme, validatePackage, activeThemeId } from "../lib/themes.mjs";
 import { THEME_ID } from "../lib/theme.mjs";
 import { provideMenu } from "./menu.mjs";
-import { readZip } from "./zip.mjs";
+import { readZip, writeZip } from "./zip.mjs";
 
 const CORE = [["monetisation", "Monétisation", "Moteur d'affiliation (désactivé par défaut)"], ["waf", "Pare-feu (WAF)", "Règles nginx, détection et blocage"], ["cache", "Cache et CDN", "En-têtes, purge, Cloudflare / Bunny / Fastly"],
   ["sauvegardes", "Sauvegardes", "Jeux locaux, destinations distantes chiffrées"], ["langues", "Langues", "Traductions et interface multilingue"]];
@@ -37,7 +37,7 @@ export function createExtensions(D) {
 <ul class="themes">${listThemes().map((t) => `<li class="theme${t.active ? " on" : ""}">${t.screenshot ? `<img class="shot" src="/admin/themes/shot/${esc(t.id)}" alt="Aperçu du thème ${esc(t.name)}" loading="lazy" width="240" height="150">` : `<div class="shot none" aria-hidden="true">${esc(t.name.slice(0, 2))}</div>`}
 <div><strong>${esc(t.name)}</strong> <span class="muted">v${esc(t.version)}${t.author ? ` · ${esc(t.author)}` : ""}</span> ${t.active ? '<span class="pill ok">Actif</span>' : ""}${t.builtin ? ' <span class="pill">Livré</span>' : ""}
 ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p>${esc(t.description || "")}</p><p class="muted">${[t.hasLayout ? "gabarit de page" : "", t.hasCss ? "feuille de style" : ""].filter(Boolean).join(" · ") || "—"}</p>`}
-<p class="row">${t.active || t.broken ? "" : post(ctx, "/admin/themes/activate", { id: t.id }, "Activer", "btn sm", "Activer ce thème ? Le site sera régénéré avec ce thème.")}${t.builtin || t.active ? "" : post(ctx, "/admin/themes/delete", { id: t.id }, "Supprimer", "btn bad sm", `Supprimer le thème ${t.name} ?`)}</p></div></li>`).join("")}</ul></div>
+<p class="row">${t.broken ? "" : `<a class="btn ghost sm" href="/admin/themes/export/${esc(t.id)}" download>Exporter (.zip)</a>`}${t.active || t.broken ? "" : post(ctx, "/admin/themes/activate", { id: t.id }, "Activer", "btn sm", "Activer ce thème ? Le site sera régénéré avec ce thème.")}${t.builtin || t.active ? "" : post(ctx, "/admin/themes/delete", { id: t.id }, "Supprimer", "btn bad sm", `Supprimer le thème ${t.name} ?`)}</p></div></li>`).join("")}</ul></div>
 <div class="card"><h2>Importer un thème</h2><p class="muted">Archive <code>.zip</code> (8 Mo maximum) contenant <code>theme.json</code> et au moins un <code>layout.html</code> (gabarit de page) ou un <code>style.css</code>, plus des images et polices dans <code>assets/</code>. Un thème est de la <strong>donnée</strong>, pas du code : pas de script, pas de ressource externe, gabarit limité à des balises autorisées. Il est vérifié à l'import et installé <strong>inactif</strong> : l'activer est un second geste. Format et exemple : <code>docs/THEMES.md</code>.</p>
 <form id="theme-form" class="stack"><label>Archive du thème<input type="file" id="theme-file" accept=".zip,application/zip"></label><p><button class="btn" id="theme-go" type="submit">Importer le thème</button></p></form><div id="theme-out" hidden aria-live="polite"></div></div>`, { ...ctx, active: "themes" });
 
@@ -52,6 +52,12 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p
         try { const t = loadTheme(id), n = ["png", "jpg", "jpeg", "webp"].map((e) => `screenshot.${e}`).find((e) => existsSync(join(t.dir, e))); if (!n) return send(res, 404, "");
           const mime = n.endsWith("png") ? "image/png" : n.endsWith("webp") ? "image/webp" : "image/jpeg", buf = readFileSync(join(t.dir, n));
           res.writeHead(200, { "content-type": mime, "cache-control": "private, max-age=300", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'", "content-length": buf.length }); return res.end(buf);
+        } catch { return send(res, 404, ""); }
+      }
+      if (area === "themes" && sub.startsWith("export/")) {                                  // export .zip : identifiant validé, fichiers filtrés par la liste blanche
+        const id = sub.slice(7); if (!THEME_ID.test(id)) return send(res, 404, "");
+        try { const buf = writeZip(themeFiles(id)); await audit(s.user.id, "theme_export", req, id);
+          res.writeHead(200, { "content-type": "application/zip", "content-disposition": `attachment; filename="${id}.zip"`, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-length": buf.length }); return res.end(buf);
         } catch { return send(res, 404, ""); }
       }
       if (sub) return redirect(res, `/admin/${area}`);

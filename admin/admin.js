@@ -970,8 +970,9 @@ for (const f of document.querySelectorAll("form.nl-send")) {
     box.append(ul);
     const clash = a.conflicts.posts.length + a.conflicts.pages.length;
     if (clash) box.append(el("p", clash + " adresse(s) existent déjà dans ce blog : " + a.conflicts.posts.concat(a.conflicts.pages).slice(0, 8).join(", ") + (clash > 8 ? "…" : "") + ". Choisissez ci-dessous ce qu'il faut en faire.", "flash err"));
-    const other = Object.entries(a.other || {}).map(([k, v]) => v + " " + k).join(", ");
-    if (other) box.append(el("p", "Non importés (types propres à des extensions) : " + other + ".", "muted"));
+    const NAMES = { nav_menu_item: "élément(s) de menu (à recréer dans la page Menu)", wp_block: "bloc(s) réutilisable(s)", wp_template: "modèle(s) de thème", wp_template_part: "partie(s) de modèle", wp_global_styles: "réglage(s) de style", wp_navigation: "menu(s) de navigation", custom_css: "CSS personnalisé", customize_changeset: "brouillon(s) du personnalisateur", oembed_cache: "cache d'intégration", revision: "révision(s)", product: "produit(s) WooCommerce", shop_order: "commande(s) WooCommerce", elementor_library: "modèle(s) Elementor", acf_field_group: "groupe(s) de champs ACF" };
+    const other = Object.entries(a.other || {}).map(([k, v]) => v + " " + (NAMES[k] || "contenu de type « " + k.replace(/[^\w-]/g, "").slice(0, 40) + " »")).join(" · ");
+    if (other) box.append(el("p", "Non repris (propres à WordPress ou à des extensions) : " + other + ".", "muted"));
     box.hidden = false; $("wp-options").hidden = false;
   }
 
