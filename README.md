@@ -102,7 +102,7 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 ## Tests
 
 ```sh
-npm test                       # 103 tests, SQLite uniquement ; le test navigateur est sauté si aucun Chrome/Chromium/Brave n'est installé
+npm test                       # 104 tests, SQLite uniquement ; le test navigateur est sauté si aucun Chrome/Chromium/Brave n'est installé
 TEST_PG_URL=postgres://… TEST_MYSQL_URL=mysql://… npm test   # + PostgreSQL et MySQL (bases de test, vidées)
 ```
 

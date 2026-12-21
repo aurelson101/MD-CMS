@@ -11,6 +11,7 @@ import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { writeZip } from "../server/zip.mjs";
@@ -272,6 +273,50 @@ describe("Navigateur : administration", { skip }, () => {
     return bad;
   };
 
+  // ---- Budget de performance du site public : mesures déterministes (octets compressés comme les enverrait nginx, requêtes, CLS), pas de temps ----
+  const measurePublic = async (page, url) => {
+    const rs = [], pend = [];
+    page.on("response", (r) => { pend.push((async () => { try { const b = await r.body(); rs.push({ url: r.url(), type: r.request().resourceType(), status: r.status(), raw: b.length, gz: gzipSync(b).length }); } catch { /* redirection ou corps absent */ } })()); });
+    await page.addInitScript(() => { window.__cls = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: "layout-shift", buffered: true }); });
+    await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(400); await Promise.all(pend);
+    const dom = await page.evaluate(() => ({
+      cls: window.__cls, nodes: document.getElementsByTagName("*").length,
+      blocking: [...document.querySelectorAll("head script[src]")].filter((x) => !x.defer && !x.async && x.type !== "module").map((x) => new URL(x.src).pathname),
+      unversioned: [...document.querySelectorAll('link[rel=stylesheet][href], script[src]')].map((x) => x.getAttribute("href") || x.getAttribute("src")).filter((u) => u.startsWith("/") && !/[?&]v=/.test(u)),
+      imgNoDims: [...document.images].filter((i) => new URL(i.src).origin === location.origin && (!i.getAttribute("width") || !i.getAttribute("height"))).map((i) => new URL(i.src).pathname),
+    }));
+    const sum = (f) => rs.filter(f).reduce((n, r) => n + r.gz, 0), origin = new URL(url).origin;
+    return { ...dom, requests: rs.length, html: sum((r) => r.type === "document"), css: sum((r) => r.type === "stylesheet"), js: sum((r) => r.type === "script"), img: sum((r) => r.type === "image"), font: sum((r) => r.type === "font"), total: sum(() => true),
+      thirdParty: [...new Set(rs.map((r) => new URL(r.url).origin).filter((o) => o !== origin))], failed: rs.filter((r) => r.status >= 400).map((r) => `${r.status} ${new URL(r.url).pathname}`) };
+  };
+
+  // Budget : plafonds pour la coque du site (gabarit, CSS, scripts) sur les pages du jeu d'essai, environ 30 à 40 % au-dessus des mesures actuelles.
+  // Les octets sont ceux d'une réponse compressée (comme nginx) : un dépassement vient d'un vrai changement de poids, pas du hasard d'une machine.
+  const BUDGET = { html: 8_000, css: 14_000, js: 10_000, jsList: 6_500, total: 30_000, requests: 14, nodes: 600, cls: 0.01 };
+  const BLOCKING_OK = ["/themetoggle.js"];                                       // seul script synchrone autorisé : il pose le thème sombre/clair avant le premier affichage (évite un flash)
+  const perfPublic = async (page, label = "") => {
+    const bad = [];
+    for (const h of livePublic()) {
+      const pg = await page.context().newPage(); let m;
+      try { m = await measurePublic(pg, publicSite + h); } finally { await pg.close(); }
+      const list = !/^\/(article|mon-premier|a-propos|recherche)/.test(h), at = `${label}${h}`;
+      if (m.html > BUDGET.html) bad.push(`${at} : HTML ${m.html} o > ${BUDGET.html}`);
+      if (m.css > BUDGET.css) bad.push(`${at} : CSS ${m.css} o > ${BUDGET.css}`);
+      if (m.js > (list ? BUDGET.jsList : BUDGET.js)) bad.push(`${at} : JavaScript ${m.js} o > ${list ? BUDGET.jsList : BUDGET.js}`);
+      if (m.total > BUDGET.total) bad.push(`${at} : poids total ${m.total} o > ${BUDGET.total}`);
+      if (m.requests > BUDGET.requests) bad.push(`${at} : ${m.requests} requêtes > ${BUDGET.requests}`);
+      if (m.nodes > BUDGET.nodes) bad.push(`${at} : ${m.nodes} éléments DOM > ${BUDGET.nodes}`);
+      if (m.cls > BUDGET.cls) bad.push(`${at} : décalage de mise en page (CLS) ${m.cls.toFixed(3)} > ${BUDGET.cls}`);
+      if (m.font > 0) bad.push(`${at} : ${m.font} o de polices chargées (le site n'en charge aucune)`);
+      for (const x of m.blocking) if (!BLOCKING_OK.includes(x)) bad.push(`${at} : script bloquant le rendu ${x}`);
+      for (const x of m.unversioned) bad.push(`${at} : ressource sans ?v= (cache immuable impossible) ${x}`);
+      for (const x of m.imgNoDims) bad.push(`${at} : image sans width/height (décalage de mise en page) ${x}`);
+      for (const x of m.thirdParty) bad.push(`${at} : requête vers un site tiers ${x}`);
+      for (const x of m.failed.filter((f) => !/\/api\//.test(f))) bad.push(`${at} : ressource en erreur ${x}`);   // /api/ : nginx l'envoie au serveur Node en production
+    }
+    return bad;
+  };
+
   T("accessibilité (axe-core, WCAG 2.1 AA) : administration et site public, thèmes sombre et clair — aucune violation", async () => {
     const axe = AXE(), { page } = await open("/admin/extensions");
     const adminPages = [...new Set(await page.locator("#side a[href^='/admin/']").evaluateAll((a) => a.map((x) => x.getAttribute("href"))))].filter((h) => !/\/(logout|publish|migration)$/.test(h)).concat(["/admin/posts/new", "/admin/themes"]);
@@ -296,7 +341,12 @@ describe("Navigateur : administration", { skip }, () => {
     try { assert.deepEqual([...new Set([...await tabThrough(page, site + "/admin/themes", "admin"), ...await tabThrough(page, publicSite + "/article-piege/", "public Classic")])], [], "éléments sans focus visible"); } finally { await page.close(); }
   });
 
-  T("thème Aérien (livré) : aperçu et activation par l'interface, rendu propre au thème, accessibilité sombre et clair, mobile, clavier ; retour à Classic", async () => {
+  T("performance : budget de poids, de requêtes, de décalage de mise en page ; aucun script bloquant, aucune ressource tierce, aucune ressource sans version", async () => {
+    const { page } = await open("/admin/extensions");
+    try { assert.deepEqual(await perfPublic(page, "Classic · "), [], "budget de performance dépassé"); } finally { await page.close(); }
+  });
+
+  T("thème Aérien (livré) : aperçu et activation par l'interface, rendu propre au thème, accessibilité sombre et clair, mobile, clavier, budget de performance ; retour à Classic", async () => {
     const { page } = await open("/admin/themes"), card = (n) => page.locator(".theme", { hasText: n });
     try {
       assert.match(await card("Aérien").innerText(), /Livré/); assert.ok(await card("Aérien").locator("img.shot").count(), "aperçu du thème");
@@ -314,7 +364,7 @@ describe("Navigateur : administration", { skip }, () => {
       for (let i = 0; i < 100 && !/themes\/aerien\/style\.css/.test(readFileSync(join(copy, "dist", "index.html"), "utf8")); i++) await new Promise((r) => setTimeout(r, 300));
       assert.match(readFileSync(join(copy, "dist", "index.html"), "utf8"), /class="wrap reading"/, "site publié avec le gabarit du thème");
       assert.ok(existsSync(join(copy, "dist", "themes", "aerien", "style.css")), "feuille de style publiée");
-      const problems = [...await auditPublic(page, "Aérien · "), ...await overflowPublic(page, "Aérien · "), ...await tabThrough(page, publicSite + "/article-piege/", "public Aérien")];
+      const problems = [...await auditPublic(page, "Aérien · "), ...await overflowPublic(page, "Aérien · "), ...await tabThrough(page, publicSite + "/article-piege/", "public Aérien"), ...await perfPublic(page, "Aérien · ")];
       assert.deepEqual(problems, [], "défauts du thème Aérien");
     } finally {
       await page.setViewportSize({ width: 1280, height: 800 }); await page.emulateMedia({ colorScheme: null });
