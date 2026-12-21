@@ -110,6 +110,8 @@ const copy = realpathSync(mkdtempSync(join(tmpdir(), "mdcms-wp-")));
 cpSync(ROOT, copy, { recursive: true, filter: (s) => !/[\\/](node_modules|\.git|\.github|data|dist|releases|\.env[^\\/]*|\.admin-initial[^\\/]*)$/.test(s) });
 symlinkSync(join(ROOT, "node_modules"), join(copy, "node_modules"));
 mkdirSync(join(copy, "data"), { recursive: true }); mkdirSync(join(copy, "media"), { recursive: true });
+mkdirSync(join(copy, "posts"), { recursive: true });   // article existant qui entre en conflit avec l'export : le test ne dépend pas du contenu de l'installation
+writeFileSync(join(copy, "posts", "bienvenue.md"), "---\ntitle: Bienvenue\ndate: 2020-01-01\n---\n\nContenu d'origine du blog.\n");
 const env = { ...process.env, DATA_DIR: join(copy, "data"), SMTP_USER: "", SMTP_TOKEN: "", DATABASE_URL: "" };
 test.after(() => rmSync(copy, { recursive: true, force: true }));
 
