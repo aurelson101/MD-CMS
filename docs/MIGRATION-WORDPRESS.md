@@ -134,7 +134,7 @@ Vous pouvez essayer l'import sans risque : il **s'ajoute** à votre blog (rien n
 
 1. Installez MD-CMS en local (`node scripts/install.mjs --mode local`, voir [Installation](INSTALLATION.md#essai-en-local)) : un essai sur votre ordinateur suffit.
 2. Activez le plugin, exportez votre site WordPress, importez, relisez le résultat.
-3. Racontez ce qui s'est passé : [ouvrir une issue](https://github.com/aurelson101/MD-CMS/issues/new/choose), modèle « Retour de test : import WordPress ».
+3. Racontez ce qui s'est passé : [ouvrir une issue](https://github.com/aurelson101/MD-CMS/issues/new/choose), modèle « Test feedback / Retour de test : WordPress import (beta) ».
 
 **Retours les plus utiles** : mise en forme cassée (blocs, tableaux, galeries, shortcodes), image non récupérée, lien mal réécrit, message d'avertissement incompréhensible, ainsi que le type de site (thème, extensions majeures, taille de l'export).
 

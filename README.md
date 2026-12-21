@@ -1,121 +1,125 @@
 # MD-CMS
 
-**Un CMS de blog en Markdown, pensé sécurité d'abord.** Les lecteurs reçoivent un site 100 % statique servi par nginx ; l'écriture et la gestion passent par une administration Node minimaliste, durcie et auto-hébergée.
+🇬🇧 English · 🇫🇷 [Version française](README.fr.md)
 
-- **Statique pour les lecteurs** : HTML pré-généré, pré-compressé, publié de façon atomique. Rien à exploiter côté public hormis quelques API bornées (commentaires, newsletter, réactions).
-- **Trois dépendances seulement** : `nodemailer`, `qrcode-generator`, `sharp`. Le reste (SQLite, chiffrement, TOTP, WebAuthn, ZIP, CBOR, coloration, Mermaid) repose sur Node ou sur du code maison relu.
-- **Base SQLite par défaut, PostgreSQL ou MySQL/MariaDB en option** : une variable (`DATABASE_URL`) suffit, avec script de migration et sauvegardes adaptées. Voir [docs/BASE-DE-DONNEES.md](docs/BASE-DE-DONNEES.md).
-- **Vos contenus restent des fichiers** : articles et pages en Markdown dans `posts/` et `pages/`, réglages en JSON dans `config/`. Versionnables, lisibles, portables.
+**A Markdown blog CMS, security first.** Readers get a 100% static site served by nginx; writing and management go through a minimal, hardened, self-hosted Node admin.
 
-> Projet en français (interface, documentation, commentaires du code). L'interface publique du blog peut être traduite (voir [docs/LANGUES-SECURITE.md](docs/LANGUES-SECURITE.md)).
+- **Static for readers**: pre-generated, pre-compressed HTML, published atomically. Nothing to exploit on the public side apart from a few bounded APIs (comments, newsletter, reactions).
+- **Only three dependencies**: `nodemailer`, `qrcode-generator`, `sharp`. Everything else (SQLite, encryption, TOTP, WebAuthn, ZIP, CBOR, syntax highlighting, Mermaid) relies on Node itself or on reviewed in-house code.
+- **SQLite by default, PostgreSQL or MySQL/MariaDB optional**: a single variable (`DATABASE_URL`) is enough, with a migration script and matching backups. See [docs/BASE-DE-DONNEES.md](docs/BASE-DE-DONNEES.md).
+- **Your content stays in files**: articles and pages as Markdown in `posts/` and `pages/`, settings as JSON in `config/`. Versionable, readable, portable.
 
-> **Import WordPress : bêta, testeurs recherchés.** Le plugin fonctionne sur l'export officiel de démonstration de WordPress et sur les jeux de tests du dépôt, mais pas encore éprouvé sur des sites réels variés (Elementor, WooCommerce, ACF…). Essayez-le sur votre site, même petit : l'import s'ajoute au blog sans toucher à l'existant ni à l'ancien site. Retours bienvenus via [une issue](https://github.com/aurelson101/MD-CMS/issues/new/choose) (modèle « Retour de test : import WordPress »). Voir [Migrer depuis WordPress](docs/MIGRATION-WORDPRESS.md#tester-la-bêta).
+> The project is written in French (admin interface, documentation, code comments), so the detailed guides linked below are in French. The public side of the blog can be translated (see [docs/LANGUES-SECURITE.md](docs/LANGUES-SECURITE.md)).
 
-![Migration WordPress : analyse de l'export](docs/img/migration-analyse.webp)
+> **WordPress import: beta, testers wanted.** The plugin works on WordPress's official demo export and on the repository's test fixtures, but has not been proven on a wide range of real sites yet (Elementor, WooCommerce, ACF…). Try it on your own site, even a small one: the import adds to the blog without touching existing content, and your old site is never modified. Feedback is welcome through [an issue](https://github.com/aurelson101/MD-CMS/issues/new/choose) (template "Test feedback / Retour de test : WordPress import (beta)"). See [Migrating from WordPress](docs/MIGRATION-WORDPRESS.md#tester-la-bêta) (in French).
 
-## Fonctionnalités
+![WordPress migration: analysis of the export file](docs/img/migration-analyse.webp)
 
-**Écriture**
-- Éditeur Markdown avec aperçu, sauvegarde automatique côté serveur, historique des versions et comparaison.
-- Encadrés, code coloré, diagrammes Mermaid rendus en SVG, tableaux, notes de bas de page, listes de tâches, galeries.
-- Publication programmée (heure de Paris), séries d'articles, articles épinglés, liens de relecture secrets avec remarques.
-- Médiathèque : conversion WebP/AVIF, déclinaisons responsives, détection des doublons, import d'images par URL (protégé contre le SSRF).
-- Page **Qualité** : titres, textes alternatifs, liens internes cassés, avec correction en un clic.
-- Traduction anglaise assistée (Mistral, facultatif), relue avant publication.
-- **Thèmes** : Classic (actif) et Aérien (une colonne de lecture, empattements, clair ou sombre) livrés, aperçu avant activation, export, import d'autres thèmes (style et gabarits de page, vérifiés, sans code exécuté) ([guide](docs/THEMES.md)).
-- **Plugins livrés, activables** : **Import WordPress** (**bêta**) (articles, pages, images, commentaires, menu, descriptions SEO, anciennes adresses redirigées), désactivé par défaut, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
+## Features
 
-**Lecteurs**
-- Thème clair/sombre, recherche locale tolérante aux fautes, mode hors ligne (service worker).
-- Commentaires modérés en fils, réactions, « cet article vous a aidé ? », newsletter à double confirmation avec choix des sujets.
-- RSS (global et par tag), JSON Feed, sitemap, `llms.txt`, JSON-LD, IndexNow.
-- Mesure d'audience **sans cookie** ni adresse IP conservée.
+**Writing**
+- Markdown editor with preview, server-side autosave, version history and diff.
+- Callouts, highlighted code, Mermaid diagrams rendered as SVG, tables, footnotes, task lists, galleries.
+- Scheduled publishing (Paris time), article series, pinned articles, secret review links with remarks.
+- Media library: WebP/AVIF conversion, responsive variants, duplicate detection, image import by URL (SSRF-protected).
+- **Quality** page: headings, alt texts, broken internal links, with one-click fixes.
+- Assisted English translation (Mistral, optional), reviewed before publishing.
+- **Themes**: Classic (active) and Aérien (single reading column, serif, light or dark) included; preview before activating, export, import of other themes (styles and page templates, validated, no code executed) ([guide](docs/THEMES.md)).
+- **Bundled, activatable plugins**: **WordPress import** (**beta**) (articles, pages, images, comments, menu, SEO descriptions, old URLs redirected), disabled by default, admin only ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
 
-**Sécurité**
-- Connexion : scrypt, TOTP obligatoire avec anti-rejeu **atomique** (aucune course possible, même avec une base distante), codes de secours, **passkeys** (WebAuthn, vérification utilisateur requise).
-- Sessions `__Host-` `SameSite=Strict`, jeton CSRF et contrôle `Sec-Fetch-Site`, CSP à nonce et Trusted Types dans l'administration.
-- Rôles (administrateur, éditeur, modérateur), journal d'audit, alerte e-mail à la connexion depuis une nouvelle adresse.
-- Adresse d'administration personnalisable et liste blanche d'IP appliquées par nginx.
-- **WAF** nginx piloté depuis l'administration (détection puis blocage, bannissement fail2ban).
-- Secrets chiffrés au repos (AES-256-GCM), services systemd durcis (sans privilège, sans périphériques, réseau restreint), scripts root à grammaire fermée.
-- Contenu non fiable maîtrisé : Markdown sans HTML ni URL dangereuse (40 vecteurs XSS testés), import d'images protégé du SSRF (IPv4 et IPv6), images réencodées sans EXIF/GPS.
+**Readers**
+- Light/dark theme, typo-tolerant local search, offline mode (service worker).
+- Moderated threaded comments, reactions, "was this helpful?", double opt-in newsletter with topic choice.
+- RSS (global and per tag), JSON Feed, sitemap, `llms.txt`, JSON-LD, IndexNow.
+- **Cookie-free** audience measurement, no IP address stored.
 
-**Exploitation**
-- Sauvegardes locales, Git chiffrées et hors site (base SQLite, PostgreSQL ou MySQL) ; restauration documentée et vérifiée automatiquement.
-- Régénérations du site regroupées : dix images envoyées d'affilée ne déclenchent pas dix générations.
-- Cache et CDN (Cloudflare, Bunny, Fastly, CloudFront) avec purge automatique.
-- Page **Système** : service, disque, certificat, SPF/DKIM/DMARC, état des sauvegardes.
-- Export/import ZIP complet du contenu.
+**Security**
+- Login: scrypt, mandatory TOTP with **atomic** replay protection (no race possible, even with a remote database), recovery codes, **passkeys** (WebAuthn, user verification required).
+- `__Host-` `SameSite=Strict` sessions, CSRF token and `Sec-Fetch-Site` check, nonce-based CSP and Trusted Types in the admin.
+- Roles (administrator, editor, moderator), audit log, e-mail alert on sign-in from a new address.
+- Customizable admin path and IP allowlist enforced by nginx.
+- nginx **WAF** driven from the admin (detect then block, fail2ban banning).
+- Secrets encrypted at rest (AES-256-GCM), hardened systemd services (unprivileged, no devices, restricted network), root scripts with a closed grammar.
+- Untrusted content under control: Markdown without HTML or dangerous URLs (40 XSS vectors tested), SSRF-protected image import (IPv4 and IPv6), images re-encoded without EXIF/GPS.
 
-## Aperçu de l'architecture
+**Operations**
+- Local, encrypted Git and off-site backups (SQLite, PostgreSQL or MySQL); documented restore, verified automatically.
+- Batched site regeneration: ten images uploaded in a row do not trigger ten builds.
+- Cache and CDN (Cloudflare, Bunny, Fastly, CloudFront) with automatic purge.
+- **System** page: service, disk, certificate, SPF/DKIM/DMARC, backup status.
+- Full ZIP export/import of the content.
+
+## Architecture overview
 
 ```mermaid
 flowchart LR
-  L[Lecteur] -->|HTTPS| N[nginx]
-  A[Administrateur] -->|HTTPS /admin| N
-  N -->|fichiers| D[(dist/ statique)]
-  N -->|/admin, /api| S[Serveur Node 127.0.0.1]
+  L[Reader] -->|HTTPS| N[nginx]
+  A[Administrator] -->|HTTPS /admin| N
+  N -->|files| D[(static dist/)]
+  N -->|/admin, /api| S[Node server 127.0.0.1]
   S --> DB[(SQLite · PostgreSQL · MySQL)]
-  S -->|écrit| MD[posts/ pages/ config/]
-  S -->|lance| B[build.mjs]
-  MD --> B -->|bascule atomique| D
+  S -->|writes| MD[posts/ pages/ config/]
+  S -->|runs| B[build.mjs]
+  MD --> B -->|atomic switch| D
 ```
 
-Détails : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Démarrage rapide
+## Quick start
 
-Prérequis : **Node.js 22.13 ou plus** (pour `node:sqlite`). Aucune base à installer : SQLite est le défaut ([PostgreSQL / MySQL en option](docs/BASE-DE-DONNEES.md)).
+Requirement: **Node.js 22.13 or later** (for `node:sqlite`). No database to install: SQLite is the default ([PostgreSQL / MySQL optional](docs/BASE-DE-DONNEES.md)).
 
 ```sh
 git clone https://github.com/aurelson101/MD-CMS.git && cd MD-CMS
 npm ci --omit=dev
-node scripts/install.mjs      # assistant : .env, compte administrateur, premier site, fichiers nginx/systemd à votre domaine
+node scripts/install.mjs      # wizard: .env, admin account, first site, nginx/systemd files for your domain
 ```
 
-L'assistant prépare un **serveur dédié / VPS** (fichiers nginx et systemd à votre domaine, prêts à installer) ou un essai local. Guide : [docs/INSTALLATION.md](docs/INSTALLATION.md).
+The wizard prepares a **dedicated server / VPS** (nginx and systemd files for your domain, ready to install) or a local trial. Guide: [docs/INSTALLATION.md](docs/INSTALLATION.md) (in French).
 
-Pour seulement **voir le site généré** sans administration :
+To simply **see the generated site** without the admin:
 
 ```sh
 npm install
-npm run serve                 # génère dist/ et le sert sur http://localhost:8080
+npm run serve                 # builds dist/ and serves it on http://localhost:8080
 ```
 
-Pour essayer l'administration sur votre machine : `node scripts/install.mjs --mode local`, puis `node --no-warnings server/server.mjs` (blog et administration sur http://localhost:3100).
+To try the admin on your machine: `node scripts/install.mjs --mode local`, then `node --no-warnings server/server.mjs` (blog and admin on http://localhost:3100).
 
-L'assistant affiche une seule fois le mot de passe temporaire de l'administrateur ; il est à changer à la première connexion, où la double authentification est configurée.
+The wizard prints the administrator's temporary password once; change it at first sign-in, where two-factor authentication is set up.
 
 ## Documentation
 
-| Guide | Contenu |
+The guides are written in French.
+
+| Guide | Content |
 | --- | --- |
-| [Installation](docs/INSTALLATION.md) | Assistant d'installation et serveur Linux : nginx, systemd, TLS, fail2ban, scripts root |
-| [Base de données](docs/BASE-DE-DONNEES.md) | SQLite, PostgreSQL ou MySQL : choix, migration, sauvegardes, tests |
-| [Configuration](docs/CONFIGURATION.md) | Variables `.env`, réglages de l'administration, e-mails |
-| [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
-| [Extensions](docs/EXTENSIONS.md) | Plugins livrés (activer, désactiver), pourquoi les plugins tiers sont fermés |
-| [Thèmes](docs/THEMES.md) | Thèmes livrés, aperçu, importer et activer un thème : format, gabarits, sécurité |
-| [Migration WordPress](docs/MIGRATION-WORDPRESS.md) | Plugin Import WordPress : articles, images, commentaires, anciennes adresses |
-| [Architecture](docs/ARCHITECTURE.md) | Fonctionnement interne, données, flux de publication |
-| [WAF](docs/WAF.md) | Pare-feu applicatif nginx |
-| [Cache et sauvegardes](docs/CACHE-BACKUP.md) | CDN, purge, sauvegardes et restauration |
-| [Langues et sécurité de l'admin](docs/LANGUES-SECURITE.md) | Traductions, adresse d'administration personnalisée, liste blanche d'IP |
-| [Monétisation](docs/AFFILIATE.md) | Moteur d'affiliation (désactivé par défaut) |
+| [Installation](docs/INSTALLATION.md) | Install wizard and Linux server: nginx, systemd, TLS, fail2ban, root scripts |
+| [Database](docs/BASE-DE-DONNEES.md) | SQLite, PostgreSQL or MySQL: choice, migration, backups, tests |
+| [Configuration](docs/CONFIGURATION.md) | `.env` variables, admin settings, e-mails |
+| [Usage](docs/UTILISATION.md) | Writing and publishing, Markdown syntax, article front matter, moderation, newsletter |
+| [Extensions](docs/EXTENSIONS.md) | Bundled plugins (enable, disable), why third-party plugins are closed |
+| [Themes](docs/THEMES.md) | Bundled themes, preview, importing and activating a theme: format, templates, security |
+| [WordPress migration](docs/MIGRATION-WORDPRESS.md) | WordPress import plugin: articles, images, comments, old URLs |
+| [Architecture](docs/ARCHITECTURE.md) | Internals, data, publishing flow |
+| [WAF](docs/WAF.md) | nginx web application firewall |
+| [Cache and backups](docs/CACHE-BACKUP.md) | CDN, purge, backups and restore |
+| [Languages and admin security](docs/LANGUES-SECURITE.md) | Translations, custom admin path, IP allowlist |
+| [Monetization](docs/AFFILIATE.md) | Affiliate engine (disabled by default) |
 
 ## Tests
 
 ```sh
-npm test                       # 106 tests, SQLite uniquement ; le test navigateur est sauté si aucun Chrome/Chromium/Brave n'est installé
-TEST_PG_URL=postgres://… TEST_MYSQL_URL=mysql://… npm test   # + PostgreSQL et MySQL (bases de test, vidées)
+npm test                       # 106 tests, SQLite only; the browser test is skipped if no Chrome/Chromium/Brave is installed
+TEST_PG_URL=postgres://… TEST_MYSQL_URL=mysql://… npm test   # + PostgreSQL and MySQL (test databases, emptied)
 ```
 
-L'intégration continue exécute les trois moteurs sur de vraies bases à chaque push. Détail : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#10-tests).
+Continuous integration runs all three engines on real databases on every push. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#10-tests).
 
-## Sécurité
+## Security
 
-Pour signaler une vulnérabilité, voir [SECURITY.md](SECURITY.md). Merci de ne pas ouvrir d'issue publique.
+To report a vulnerability, see [SECURITY.md](SECURITY.md). Please do not open a public issue.
 
-## Licence
+## License
 
-[GNU AGPL v3](LICENSE) © Aurélien Husson. Si vous hébergez une version modifiée de MD-CMS accessible à d'autres personnes, vous devez publier vos modifications sous la même licence.
+[GNU AGPL v3](LICENSE) © Aurélien Husson. If you host a modified version of MD-CMS that other people can access, you must publish your changes under the same license.

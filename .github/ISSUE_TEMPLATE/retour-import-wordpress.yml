@@ -1,5 +1,5 @@
-name: "Retour de test : import WordPress (bêta)"
-description: Vous avez essayé le plugin Import WordPress ? Dites-nous ce qui a fonctionné ou non.
+name: "Test feedback / Retour de test : WordPress import (beta)"
+description: You tried the WordPress import plugin? Tell us what worked or not. / Vous avez essayé le plugin Import WordPress ? Dites-nous ce qui a fonctionné ou non.
 title: "[Import WordPress] "
 labels: ["import-wordpress", "beta"]
 body:
