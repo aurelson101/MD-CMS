@@ -21,7 +21,10 @@ Relançable sans risque : `.env` est complété, jamais écrasé, et un compte e
 
 > **Notez le mot de passe temporaire affiché** (une seule fois) et **sauvegardez `APP_KEY`** (dans `.env`) hors du serveur : sans elle, les secrets chiffrés (double authentification, jetons) sont perdus.
 
+<a id="essai-en-local"></a>
 **Essai sur votre ordinateur** : `node scripts/install.mjs --mode local`, puis `node --no-warnings server/server.mjs` (blog et administration sur http://localhost:3100).
+
+> **Migrer depuis WordPress (bêta)** : le plugin **Import WordPress** est livré désactivé ; activez-le dans **Extensions** après l'installation, puis suivez [MIGRATION-WORDPRESS.md](MIGRATION-WORDPRESS.md). Il est en bêta et **cherche des testeurs** : un essai local suffit, retours par [issue GitHub](https://github.com/aurelson101/MD-CMS/issues/new/choose).
 
 ---
 

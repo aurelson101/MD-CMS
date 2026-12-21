@@ -9,6 +9,10 @@
 
 > Projet en français (interface, documentation, commentaires du code). L'interface publique du blog peut être traduite (voir [docs/LANGUES-SECURITE.md](docs/LANGUES-SECURITE.md)).
 
+> **Import WordPress : bêta, testeurs recherchés.** Le plugin fonctionne sur l'export officiel de démonstration de WordPress et sur les jeux de tests du dépôt, mais pas encore éprouvé sur des sites réels variés (Elementor, WooCommerce, ACF…). Essayez-le sur votre site, même petit : l'import s'ajoute au blog sans toucher à l'existant ni à l'ancien site. Retours bienvenus via [une issue](https://github.com/aurelson101/MD-CMS/issues/new/choose) (modèle « Retour de test : import WordPress »). Voir [Migrer depuis WordPress](docs/MIGRATION-WORDPRESS.md#tester-la-bêta).
+
+![Migration WordPress : analyse de l'export](docs/img/migration-analyse.webp)
+
 ## Fonctionnalités
 
 **Écriture**
@@ -19,7 +23,7 @@
 - Page **Qualité** : titres, textes alternatifs, liens internes cassés, avec correction en un clic.
 - Traduction anglaise assistée (Mistral, facultatif), relue avant publication.
 - **Thèmes** : Classic (actif) et Aérien (une colonne de lecture, empattements, clair ou sombre) livrés, aperçu avant activation, export, import d'autres thèmes (style et gabarits de page, vérifiés, sans code exécuté) ([guide](docs/THEMES.md)).
-- **Plugins livrés, activables** : **Import WordPress** (articles, pages, images, commentaires, anciennes adresses redirigées), désactivé par défaut, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
+- **Plugins livrés, activables** : **Import WordPress** (**bêta**) (articles, pages, images, commentaires, menu, descriptions SEO, anciennes adresses redirigées), désactivé par défaut, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
 
 **Lecteurs**
 - Thème clair/sombre, recherche locale tolérante aux fautes, mode hors ligne (service worker).

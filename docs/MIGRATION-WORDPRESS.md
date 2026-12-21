@@ -2,6 +2,8 @@
 
 **Plugin livré avec MD-CMS, désactivé par défaut.** Activez-le dans **Extensions → Import WordPress** ; la rubrique **Outils → Migration WordPress** apparaît alors. Une fois l'import terminé, vous pouvez le désactiver (vos contenus importés restent ; voir [Extensions](EXTENSIONS.md)). Il convertit un export WordPress en articles et pages Markdown, copie les images, reprend les commentaires et redirige les anciennes adresses. Elle est **réservée à l'administrateur** et ne crée aucune page ni route publique : un visiteur ne voit rien, et le site n'est régénéré qu'à la fin de l'import.
 
+> **Bêta : testeurs recherchés.** Ce plugin est validé sur l'export officiel « Theme Unit Test » de WordPress et par des tests automatisés (dont un parcours complet en navigateur), mais pas encore sur une variété de vrais sites. Voir [Tester la bêta](#tester-la-bêta).
+
 ## En bref
 
 1. Dans MD-CMS : **Extensions → Import WordPress → Activer**.
@@ -125,3 +127,17 @@ Si votre domaine change, ajoutez aussi sur l'ancien site une redirection 301 glo
 | Article presque vide | Contenu fabriqué par un constructeur de pages (Elementor, Divi…) : l'export ne contient que des shortcodes ; reprenez-le à la main |
 
 Technique : `lib/wordpress.mjs` (lecture XML, conversion, sans dépendance ni entrée/sortie, testée seule), `server/wpimport.mjs` (rubrique, import en tâche de fond), tests dans `tests/wordpress.test.mjs`.
+
+## Tester la bêta
+
+Vous pouvez essayer l'import sans risque : il **s'ajoute** à votre blog (rien n'est écrasé sans votre accord) et l'ancien site WordPress n'est jamais modifié.
+
+1. Installez MD-CMS en local (`node scripts/install.mjs --mode local`, voir [Installation](INSTALLATION.md#essai-en-local)) : un essai sur votre ordinateur suffit.
+2. Activez le plugin, exportez votre site WordPress, importez, relisez le résultat.
+3. Racontez ce qui s'est passé : [ouvrir une issue](https://github.com/aurelson101/MD-CMS/issues/new/choose), modèle « Retour de test : import WordPress ».
+
+**Retours les plus utiles** : mise en forme cassée (blocs, tableaux, galeries, shortcodes), image non récupérée, lien mal réécrit, message d'avertissement incompréhensible, ainsi que le type de site (thème, extensions majeures, taille de l'export).
+
+**Confidentialité** : ne publiez ni adresse e-mail, ni mot de passe, ni contenu privé. Le rapport JSON (`rapport-import-wordpress.json`) mentionne les titres de vos contenus : relisez-le avant de le joindre.
+
+**Pas encore couvert** : exports découpés en plusieurs fichiers, import par l'API REST, hiérarchie des pages (elles restent à plat), copie des fichiers liés qui ne sont pas des images (ils sont signalés dans le rapport).

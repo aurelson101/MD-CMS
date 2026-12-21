@@ -1,0 +1,45 @@
+name: "Retour de test : import WordPress (bêta)"
+description: Vous avez essayé le plugin Import WordPress ? Dites-nous ce qui a fonctionné ou non.
+title: "[Import WordPress] "
+labels: ["import-wordpress", "beta"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de tester ! **Ne publiez aucune donnée personnelle** (adresses e-mail, mots de passe, contenus privés). Relisez le rapport JSON avant de le joindre : il mentionne les titres de vos contenus.
+  - type: dropdown
+    id: resultat
+    attributes:
+      label: Résultat global
+      options:
+        - Tout s'est bien passé
+        - Import terminé avec des défauts
+        - Import échoué ou interrompu
+        - Je n'ai pas pu lancer l'import
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version de MD-CMS
+      description: Commit ou date du clone (git log -1 --format=%h).
+  - type: textarea
+    id: site
+    attributes:
+      label: Votre site WordPress
+      description: Version de WordPress, thème, extensions importantes (Elementor, WooCommerce, ACF, Yoast…), taille approximative de l'export (nombre d'articles, d'images).
+  - type: textarea
+    id: defauts
+    attributes:
+      label: Ce qui ne va pas
+      description: Mise en forme cassée, images non récupérées, liens mal réécrits, message d'erreur. Collez le texte exact des avertissements.
+  - type: textarea
+    id: bien
+    attributes:
+      label: Ce qui a bien fonctionné
+  - type: textarea
+    id: rapport
+    attributes:
+      label: Extrait du rapport (facultatif)
+      description: Extrait du fichier rapport-import-wordpress.json, après relecture.
+      render: json
