@@ -11,8 +11,8 @@
   const words = (post.textContent.match(/\S+/g) || []).length;
 
   // Barre de progression + temps restant
-  const bar = el("div", { className: "rprog", role: "progressbar", ariaLabel: "Progression de la lecture", ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: "0" });
-  const left = el("div", { className: "rleft", hidden: true });
+  const bar = el("div", { className: "rprog", ariaHidden: "true" });
+  const left = el("div", { className: "rleft", hidden: true, ariaHidden: "true" });
   document.body.append(bar, left);
   const toc = $(".toc"), inlineLinks = toc ? [...toc.querySelectorAll("a")] : [];
   const heads = inlineLinks.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1)))).filter(Boolean);
@@ -31,7 +31,7 @@
   const update = () => {
     ticking = false;
     const r = post.getBoundingClientRect(), total = r.height - innerHeight, done = total > 0 ? Math.min(1, Math.max(0, -r.top / total)) : 1;
-    bar.style.transform = "scaleX(" + done.toFixed(3) + ")"; bar.ariaValueNow = String(Math.round(done * 100));
+    bar.style.transform = "scaleX(" + done.toFixed(3) + ")";
     const rest = Math.ceil((words * (1 - done)) / 200);
     left.hidden = !(done > 0.05 && done < 0.97 && rest >= 1); if (!left.hidden) left.textContent = "≈ " + rest + " min restante" + (rest > 1 ? "s" : "");
     if (fab) {

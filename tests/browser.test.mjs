@@ -5,13 +5,14 @@
 // MDCMS_BROWSER=/chemin/du/navigateur pour en choisir un ; sans navigateur, le test est sauté (il tourne dans le CI, où Chrome est installé).
 import test, { describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, mkdirSync, existsSync, symlinkSync, rmSync, realpathSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, existsSync, readFileSync, statSync, symlinkSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { writeZip } from "../server/zip.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,6 +30,8 @@ const THEME_ZIP = writeZip(Object.entries({
   "style.css": "body{max-width:40rem;margin:auto;background:url(assets/fond.png)}", "assets/fond.png": PNG,
 }).map(([name, data]) => ({ name, data: Buffer.from(data) })));
 
+const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".ico": "image/x-icon", ".xml": "application/xml", ".woff2": "font/woff2" };
+let pubOrigin = "";                                                           // origine du mini serveur du site public (test d'accessibilité)
 const EXPECTED_404 = new Set(["/admin/migration", "/favicon.svg", "/favicon.ico"]);   // plugin désactivé : fermé volontairement ; les favicons sont servis par nginx (dist), pas par le serveur d'administration
 
 describe("Navigateur : administration", { skip }, () => {
@@ -38,6 +41,7 @@ describe("Navigateur : administration", { skip }, () => {
     page.on("console", (m) => { if (m.type() === "error" && !/^Failed to load resource/.test(m.text())) errors.push(`console ${page.url()} : ${m.text()}`); });
     page.on("response", (r) => {
       if (process.env.BROWSER_DEBUG) console.log("  ·", r.status(), r.request().method(), r.url().replace(site, ""));
+      if (pubOrigin && r.url().startsWith(pubOrigin + "/api/")) return;        // appels /api/ du site public : nginx les envoie au serveur Node en production
       const u = r.url().replace(site, ""); if (r.status() >= 400 && !EXPECTED_404.has(u)) errors.push(`HTTP ${r.status()} ${u}`);
     });
     page.on("dialog", (d) => d.accept());                                        // « Activer ce thème ? », « Supprimer ? »
@@ -184,6 +188,68 @@ describe("Navigateur : administration", { skip }, () => {
     }
     await page.goto(site + "/admin/extensions"); await page.locator(".plugin", { hasText: "Import WordPress" }).getByRole("button", { name: "Désactiver" }).click(); await page.waitForSelector(".plugin:has-text('Import WordPress') .pill:has-text('Inactif')");
     await page.close();
+  });
+
+  test("éditeur : un auteur crée un article (slug automatique, aperçu en direct, compteur), l'enregistre en brouillon, puis le publie ; la page publique est générée", async () => {
+    const { page } = await open("/admin/posts/new");
+    await page.fill("#title", "Mon premier article de test");
+    assert.equal(await page.inputValue("#slug"), "mon-premier-article-de-test", "adresse générée depuis le titre");
+    await page.fill("#body", "## Intro\n\nUn texte avec du **gras** et du `code`.\n\n- point un\n- point deux\n");
+    await page.waitForFunction(() => /<strong>gras<\/strong>/.test(document.getElementById("preview").innerHTML), null, { timeout: 8000 });     // aperçu en direct
+    assert.match(await page.innerHTML("#preview"), /<h2[^>]*>Intro<\/h2>/); assert.match(await page.innerHTML("#preview"), /<li>point deux<\/li>/);
+    assert.match(await page.innerText("#wc"), /^\d+ mots?/, "compteur de mots");
+    await page.fill("#tags", "test, navigateur");
+    await page.click("#btn-draft"); await page.waitForURL(/\/admin\/posts/, { timeout: 15000 });
+    assert.ok(existsSync(join(copy, "posts", "mon-premier-article-de-test.md")), "fichier Markdown écrit");
+    assert.match(readFileSync(join(copy, "posts", "mon-premier-article-de-test.md"), "utf8"), /draft: true/, "enregistré en brouillon");
+    await page.goto(site + "/admin/posts/mon-premier-article-de-test");
+    assert.equal(await page.inputValue("#title"), "Mon premier article de test", "l'article se rouvre");
+    assert.equal(await page.inputValue("#tags"), "test, navigateur");
+    await page.click("#btn-publish"); await page.waitForURL(/\/admin\/posts/, { timeout: 15000 });
+    assert.doesNotMatch(readFileSync(join(copy, "posts", "mon-premier-article-de-test.md"), "utf8"), /draft: true/, "publié");
+    for (let i = 0; i < 100 && !existsSync(join(copy, "dist", "mon-premier-article-de-test", "index.html")); i++) await new Promise((r) => setTimeout(r, 300));
+    const html = readFileSync(join(copy, "dist", "mon-premier-article-de-test", "index.html"), "utf8");
+    assert.match(html, /<h1[^>]*>Mon premier article de test<\/h1>/); assert.match(html, /<strong>gras<\/strong>/); assert.match(html, /href="\/tags\/navigateur\/"/, "le tag est lié");
+    await page.goto(site + "/admin/posts"); assert.match(await page.innerText("main"), /Mon premier article de test/, "l'article apparaît dans la liste");
+    await page.close();
+  });
+
+  test("accessibilité (axe-core, WCAG 2.1 AA) : administration et site public, thèmes sombre et clair — aucune violation", async () => {
+    const axe = readFileSync(join(ROOT, "node_modules", "axe-core", "axe.min.js"), "utf8");
+    // Le site public est servi par nginx en production : un mini serveur statique sur le dossier généré le remplace ici
+    const pub = createHttpServer((req, res) => {
+      let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.includes("..")) { res.writeHead(400); return res.end(); }
+      let f = join(copy, "dist", p); try { if (statSync(f).isDirectory()) f = join(f, "index.html"); res.writeHead(200, { "content-type": MIME[extname(f)] || "application/octet-stream" }); res.end(readFileSync(f)); } catch { res.writeHead(404); res.end("introuvable"); }
+    });
+    await new Promise((r) => pub.listen(0, "127.0.0.1", r)); const publicSite = `http://127.0.0.1:${pub.address().port}`; pubOrigin = publicSite;
+    const { page } = await open("/admin/extensions");
+    const adminPages = [...new Set(await page.locator("#side a[href^='/admin/']").evaluateAll((a) => a.map((x) => x.getAttribute("href"))))].filter((h) => !/\/(logout|publish|migration)$/.test(h)).concat(["/admin/posts/new", "/admin/themes"]);
+    const publicPages = ["/", "/mon-premier-article-de-test/", "/archives/", "/tags/", "/tags/navigateur/", "/a-propos/", "/recherche/", "/404.html"].filter((h) => existsSync(join(copy, "dist", h.endsWith("/") ? h + "index.html" : h)));   // l'article existe si le test d'éditeur a tourné
+    const found = new Map(), note = (scheme, where, list) => { for (const v of list) { const k = `${scheme} ${v.id}`; if (!found.has(k)) found.set(k, { ...v, where: [] }); found.get(k).where.push(where); } };
+    const scan = async () => {
+      await page.evaluate(axe);                                                  // injecté par le protocole du navigateur, hors CSP de la page (un eval dans la page serait refusé)
+      return page.evaluate(async () => (await axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] })).violations.map((v) => ({ id: v.id, impact: v.impact, ex: v.nodes[0].target.join(" "), html: v.nodes[0].html.slice(0, 100) })));
+    };
+    try {
+      for (const scheme of ["dark", "light"]) {
+        await page.emulateMedia({ colorScheme: scheme });
+        for (const h of adminPages) { await page.goto(site + h); note(scheme, h, await scan()); }
+        for (const h of publicPages) { await page.goto(publicSite + h); note(scheme, "public " + h, await scan()); }
+      }
+    } finally { pub.close(); await page.close(); }
+    assert.deepEqual([...found].map(([k, v]) => `${k} (${v.impact}) ${v.where.slice(0, 3).join(", ")} → ${v.ex} : ${v.html}`), [], "violations d'accessibilité");
+  });
+
+  test("mobile (390 px) : aucune rubrique du menu ne déborde de l'écran", async () => {
+    const { page } = await open("/admin/extensions", { width: 390, height: 800 });
+    const hrefs = [...new Set(await page.locator("#side a[href^='/admin/']").evaluateAll((a) => a.map((x) => x.getAttribute("href"))))].filter((h) => !/\/(logout|publish|migration)$/.test(h));
+    const bad = [];
+    for (const h of hrefs) {
+      await page.goto(site + h);
+      const over = await page.evaluate(() => [...document.querySelectorAll("main *, .topbar *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1 && !e.closest("pre, table, .tblwrap, .scroll, [style*=overflow], dialog"); }).slice(0, 4).map((e) => `${e.tagName.toLowerCase()}${e.className ? "." + String(e.className).split(" ")[0] : ""}→${Math.round(e.getBoundingClientRect().right)}`));
+      if (over.length || await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) bad.push(`${h} : ${over.join(", ") || "scrollWidth"}`);
+    }
+    await page.close(); assert.deepEqual(bad, [], "pages qui débordent à 390 px");
   });
 
   test("aucune erreur JavaScript, violation de CSP ni ressource introuvable pendant tous ces parcours", () => {

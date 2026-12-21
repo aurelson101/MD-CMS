@@ -211,7 +211,7 @@ Détails et exploitation : `docs/LANGUES-SECURITE.md`. Langues : `lib/i18n.mjs` 
 
 ## 10. Tests
 
-`npm test` (Node intégré ; `playwright-core` en dépendance de développement pour le test navigateur ; 96 tests) :
+`npm test` (Node intégré ; `playwright-core` et `axe-core` en dépendances de développement pour le test navigateur ; 99 tests) :
 
 | Fichier | Couvre |
 | --- | --- |
@@ -222,7 +222,7 @@ Détails et exploitation : `docs/LANGUES-SECURITE.md`. Langues : `lib/i18n.mjs` 
 | `tests/waf.test.mjs`, `tests/edge-backup.test.mjs`, `tests/affiliate.test.mjs` | WAF, cache et CDN, sauvegardes, affiliation |
 | `tests/extensions.test.mjs`, `tests/menu.test.mjs` | Moteur de gabarits et CSS de thème (entrées hostiles), import, aperçu, export, activation et repli sur Classic, plugin Import WordPress inactif par défaut, menu d'administration et droits par rôle |
 | `tests/wordpress.test.mjs` | Import WordPress : XML, conversion HTML → Markdown, contenu Gutenberg réel, images, commentaires, redirections, reprise du menu |
-| `tests/browser.test.mjs` | **Vrai navigateur** (Chromium piloté par Playwright) : connexion par formulaire avec TOTP, barre latérale repliable et mémorisée, tiroir mobile, Ctrl+K, activation d'un plugin, import / aperçu / activation d'un thème, visite de chaque rubrique du menu, aucune erreur de console ni violation de CSP. `MDCMS_BROWSER=/chemin` pour choisir le navigateur ; `MDCMS_REQUIRE_BROWSER=1` (CI) pour échouer s'il manque |
+| `tests/browser.test.mjs` | **Vrai navigateur** (Chromium piloté par Playwright) : connexion par formulaire avec TOTP, barre latérale repliable et mémorisée, tiroir mobile, Ctrl+K, activation d'un plugin, import / aperçu / activation d'un thème, visite de chaque rubrique du menu, éditeur d'article (création, aperçu en direct, brouillon, publication), mobile sans débordement, **accessibilité WCAG 2.1 AA (axe-core) de l'administration et du site public en thèmes sombre et clair**, aucune erreur de console ni violation de CSP. `MDCMS_BROWSER=/chemin` pour choisir le navigateur ; `MDCMS_REQUIRE_BROWSER=1` (CI) pour échouer s'il manque |
 
 Par défaut seul SQLite est testé. Avec `TEST_PG_URL` et `TEST_MYSQL_URL` (bases de test, **vidées**), les trois moteurs le sont ; l'intégration continue (`.github/workflows/ci.yml`) le fait à chaque push sur PostgreSQL 17 et MySQL 8.4 réels, avec `npm audit`.
 

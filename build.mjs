@@ -473,7 +473,7 @@ function paginated({ base, items, title, description, heading, crumbs, ld, feed,
       title: n === 1 ? title : `${title} — page ${n}`, description, path,
       head: seo({ title, description, path, ld }) + (feed ? `
 <link rel="alternate" type="application/rss+xml" title="${esc(title)}" href="${feed}">` : ""),
-      body: `${crumbs ? breadcrumb(crumbs) : ""}${heading ? `<h1>${heading}</h1>` : ""}${base === "/" && n === 1 ? popularBox() + AFF.home() : ""}${chunk.map(postCard).join("\n") || "<p>Aucun article.</p>"}${n === 1 ? extra : ""}${pagination(base, n, total)}`,
+      body: `${crumbs ? breadcrumb(crumbs) : ""}${heading ? `<h1>${heading}</h1>` : base === "/" ? `<h1 class="sr">${esc(SITE.title)}</h1>` : ""}${base === "/" && n === 1 ? popularBox() + AFF.home() : ""}${chunk.map(postCard).join("\n") || "<p>Aucun article.</p>"}${n === 1 ? extra : ""}${pagination(base, n, total)}`,
     }));
   }
 }
@@ -677,7 +677,7 @@ if (ALBUMS.length) {
 writeFileSync(join(OUT, "404.html"), page({
   title: `Page introuvable — ${SITE.title}`, description: "Cette page n'existe pas.", path: "/404/", head: '<meta name="robots" content="noindex,nofollow">',
   body: `<h1>Page introuvable</h1><p>Cette adresse n'existe pas ou a été déplacée. Essayez la recherche, ou ouvrez l'un des articles ci-dessous.</p>
-<form class="searchpage" role="search" action="/recherche/" method="get"><input type="search" name="q" placeholder="Mots-clés…" aria-label="Rechercher" maxlength="80"><button type="submit">Chercher</button></form>
+<form class="searchpage" role="search" aria-label="Rechercher dans le blog" action="/recherche/" method="get"><input type="search" name="q" placeholder="Mots-clés…" aria-label="Rechercher" maxlength="80"><button type="submit">Chercher</button></form>
 ${popularBox()}<aside class="related" aria-labelledby="nf-h"><h2 id="nf-h">Derniers articles</h2><ul>${posts.slice(0, 5).map((p) => `<li><a href="/${p.slug}/">${esc(p.title)}</a><small>${p.date} · ${p.minutes} min</small></li>`).join("")}</ul></aside>
 <p><a href="/">Retour à l'accueil</a> · <a href="/archives/">Archives</a> · <a href="/tags/">Tags</a></p>`,
 }));
@@ -691,7 +691,7 @@ write("recherche", page({
   title: `Recherche — ${SITE.title}`, description: "Rechercher dans le blog.", path: "/recherche/",
   head: '<meta name="robots" content="noindex,follow">',
   body: `${breadcrumb([["Accueil", "/"], ["Recherche", "/recherche/"]])}<h1>Recherche</h1>
-<form class="searchpage" role="search" action="/recherche/" method="get"><input id="q" type="search" name="q" placeholder="Mots-clés…" autofocus maxlength="80"><button type="submit">Chercher</button></form>
+<form class="searchpage" role="search" aria-label="Rechercher dans le blog" action="/recherche/" method="get"><input id="q" type="search" name="q" placeholder="Mots-clés…" autofocus maxlength="80"><button type="submit">Chercher</button></form>
 <p id="status" class="muted" role="status"></p><ul id="results" class="results"></ul>
 <noscript><p>JavaScript est nécessaire pour la recherche. Consultez les <a href="/archives/">archives</a>.</p></noscript>
 <script src="${jsUrl("/search.js")}" defer></script>`,

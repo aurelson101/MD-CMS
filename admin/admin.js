@@ -138,7 +138,7 @@ if (body && preview) {
   // Onglets Écrire / Aperçu (petits écrans)
   $$("[data-tab]").forEach((b) => b.addEventListener("click", () => {
     $(".panes").dataset.show = b.dataset.tab;
-    $$("[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
+    $$("[data-tab]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
     if (b.dataset.tab === "preview") render();
   }));
 
@@ -561,7 +561,7 @@ if (grid && $("#selbar")) {
   });
 
   // Densité des vignettes (mémorisée dans ce navigateur)
-  const setDens = (d) => { grid.dataset.dens = d; $$("[data-dens]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.dens === d))); try { localStorage.setItem("media-dens", d); } catch { /* ignoré */ } };
+  const setDens = (d) => { grid.dataset.dens = d; $$("button[data-dens]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.dens === d))); try { localStorage.setItem("media-dens", d); } catch { /* ignoré */ } };
   let dens = "m"; try { dens = localStorage.getItem("media-dens") || "m"; } catch { /* ignoré */ }
   setDens(["s", "m", "l"].includes(dens) ? dens : "m");
   $$("[data-dens]").forEach((b) => b.addEventListener("click", () => setDens(b.dataset.dens)));
