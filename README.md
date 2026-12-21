@@ -18,7 +18,7 @@
 - Médiathèque : conversion WebP/AVIF, déclinaisons responsives, détection des doublons, import d'images par URL (protégé contre le SSRF).
 - Page **Qualité** : titres, textes alternatifs, liens internes cassés, avec correction en un clic.
 - Traduction anglaise assistée (Mistral, facultatif), relue avant publication.
-- **Thèmes** : Classic livré et actif, import d'autres thèmes (style et gabarits de page, vérifiés, sans code exécuté) ([guide](docs/THEMES.md)).
+- **Thèmes** : Classic (actif) et Aérien (une colonne de lecture, empattements, clair ou sombre) livrés, aperçu avant activation, export, import d'autres thèmes (style et gabarits de page, vérifiés, sans code exécuté) ([guide](docs/THEMES.md)).
 - **Plugins livrés, activables** : **Import WordPress** (articles, pages, images, commentaires, anciennes adresses redirigées), désactivé par défaut, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
 
 **Lecteurs**
@@ -91,7 +91,7 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 | [Configuration](docs/CONFIGURATION.md) | Variables `.env`, réglages de l'administration, e-mails |
 | [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
 | [Extensions](docs/EXTENSIONS.md) | Plugins livrés (activer, désactiver), pourquoi les plugins tiers sont fermés |
-| [Thèmes](docs/THEMES.md) | Classic, importer et activer un thème : format, gabarits, sécurité |
+| [Thèmes](docs/THEMES.md) | Thèmes livrés, aperçu, importer et activer un thème : format, gabarits, sécurité |
 | [Migration WordPress](docs/MIGRATION-WORDPRESS.md) | Plugin Import WordPress : articles, images, commentaires, anciennes adresses |
 | [Architecture](docs/ARCHITECTURE.md) | Fonctionnement interne, données, flux de publication |
 | [WAF](docs/WAF.md) | Pare-feu applicatif nginx |
@@ -102,7 +102,7 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 ## Tests
 
 ```sh
-npm test                       # 101 tests, SQLite uniquement ; le test navigateur est sauté si aucun Chrome/Chromium/Brave n'est installé
+npm test                       # 103 tests, SQLite uniquement ; le test navigateur est sauté si aucun Chrome/Chromium/Brave n'est installé
 TEST_PG_URL=postgres://… TEST_MYSQL_URL=mysql://… npm test   # + PostgreSQL et MySQL (bases de test, vidées)
 ```
 

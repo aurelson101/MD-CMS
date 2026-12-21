@@ -1,11 +1,11 @@
 // Extensions et thèmes : moteur de gabarits sûr, validation des archives de thème, thème Classic, activation et repli, plugin Import WordPress désactivé par défaut.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync, rmSync, realpathSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync, rmSync, realpathSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:net";
 import { request as httpRequest } from "node:http";
 import { compileLayout, validateCss, validatePackage } from "../lib/theme.mjs";
@@ -40,6 +40,23 @@ test("Feuille de style : ressources externes, @import, expression, échappements
   for (const c of ["a{background:url(https://evil.example/x.png)}", "@import 'x.css';", "a{background:\\75rl(//evil/x)}", "a{b:expression(alert(1))}", 'a{background:image-set("https://evil/x.png" 1x)}', 'a::after{content:"https://x"}', "a{background:url( 'javascript:alert(1)')}",
     "a{background:ur/**/l(https://x)}", "a{behavior:url(x.htc)}", "a{background:url(//evil/x)}", "a{background:src('https://x')}", "a{background:url(data:text/html;base64,AAAA)}"]) assert.throws(() => validateCss(c), Error, c);
   for (const g of ["a{background:url(assets/a.png)}", "@font-face{font-family:F;src:url(assets/f.woff2) format('woff2')}", ".md\\:x{color:red}", "a{background:url(data:image/png;base64,AAAA)}", "a{color:red}/* https://commentaire.example */"]) validateCss(g);
+});
+
+test("Thèmes livrés : chacun est valide, a un aperçu et une description, un identifiant égal à son dossier et un gabarit déjà canonique ; Classic et Aérien sont présents", async () => {
+  // Processus enfant : lib/themes.mjs lit DATA_DIR à l'import, et les autres tests de ce fichier définissent le leur plus tard
+  const out = execFileSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", `import { loadTheme, listThemes } from ${JSON.stringify(join(ROOT, "lib", "themes.mjs"))}; import { readdirSync, existsSync } from "node:fs"; import { join } from "node:path";
+    const root = ${JSON.stringify(join(ROOT, "themes"))}, dirs = readdirSync(root).filter((d) => existsSync(join(root, d, "theme.json")));
+    console.log(JSON.stringify({ themes: dirs.map((d) => { const t = loadTheme(d); return { d, id: t.manifest.id, desc: t.manifest.description || "", builtin: t.builtin, layout: Boolean(t.layout), css: Boolean(t.css) }; }), listed: listThemes().filter((t) => t.builtin).map((t) => t.id) }));`], { env: { ...process.env, DATA_DIR: mkdtempSync(join(tmpdir(), "mdcms-themes-")) }, encoding: "utf8" });
+  const info = JSON.parse(out), dirs = readdirSync(join(ROOT, "themes")).filter((d) => existsSync(join(ROOT, "themes", d, "theme.json")));
+  assert.ok(dirs.includes("classic") && dirs.includes("aerien"), dirs.join(", "));
+  for (const t of info.themes) {
+    const d = t.d, dir = join(ROOT, "themes", d);
+    assert.equal(t.id, d, d); assert.ok(t.desc.length > 20, `${d} : description`); assert.ok(t.builtin, `${d} : livré`);
+    assert.ok(existsSync(join(dir, "screenshot.png")) && statSync(join(dir, "screenshot.png")).size < 1_000_000, `${d} : aperçu (png, moins de 1 Mo)`);
+    assert.ok(t.layout || t.css, `${d} : gabarit ou style`);
+    if (t.layout) { const src = readFileSync(join(dir, "layout.html"), "utf8").replace(/\s+$/, ""); assert.equal(compileLayout(src).html, src, `${d} : gabarit déjà canonique`); }
+  }
+  assert.deepEqual(info.listed.sort(), dirs.sort());
 });
 
 const pack = (files) => readZip(writeZip(Object.entries(files).map(([name, data]) => ({ name, data: Buffer.from(data) }))));

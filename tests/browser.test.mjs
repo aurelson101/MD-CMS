@@ -225,60 +225,103 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close();
   });
 
-  T("accessibilité (axe-core, WCAG 2.1 AA) : administration et site public, thèmes sombre et clair — aucune violation", async () => {
-    const axe = readFileSync(join(ROOT, "node_modules", "axe-core", "axe.min.js"), "utf8");
-
-    const { page } = await open("/admin/extensions");
-    const adminPages = [...new Set(await page.locator("#side a[href^='/admin/']").evaluateAll((a) => a.map((x) => x.getAttribute("href"))))].filter((h) => !/\/(logout|publish|migration)$/.test(h)).concat(["/admin/posts/new", "/admin/themes"]);
-    const publicPages = ["/", "/mon-premier-article-de-test/", "/archives/", "/tags/", "/tags/navigateur/", "/article-piege/", "/tags/mobile/", "/a-propos/", "/recherche/", "/404.html"].filter((h) => existsSync(join(copy, "dist", h.endsWith("/") ? h + "index.html" : h)));   // l'article existe si le test d'éditeur a tourné
-    const found = new Map(), note = (scheme, where, list) => { for (const v of list) { const k = `${scheme} ${v.id}`; if (!found.has(k)) found.set(k, { ...v, where: [] }); found.get(k).where.push(where); } };
-    const scan = async () => {
-      await within(page.evaluate(axe), 20000, `injection d'axe-core sur ${page.url()}`);   // injecté par le protocole du navigateur, hors CSP de la page (un eval dans la page serait refusé)
-      return within(page.evaluate(async () => (await axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] })).violations.map((v) => ({ id: v.id, impact: v.impact, ex: v.nodes[0].target.join(" "), html: v.nodes[0].html.slice(0, 100) }))), 40000, `analyse axe-core de ${page.url()}`);
-    };
-    try {
-      for (const scheme of ["dark", "light"]) {
-        await page.emulateMedia({ colorScheme: scheme });
-        for (const h of adminPages) { await page.goto(site + h, { waitUntil: "domcontentloaded" }); note(scheme, h, await scan()); }
-        for (const h of publicPages) { await page.goto(publicSite + h, { waitUntil: "domcontentloaded" }); note(scheme, "public " + h, await scan()); }
+  // ---- Contrôles du site public, rejouables pour chaque thème (Classic, puis chaque thème livré) ----
+  const ALL_PUBLIC = ["/", "/mon-premier-article-de-test/", "/archives/", "/tags/", "/tags/navigateur/", "/article-piege/", "/tags/mobile/", "/a-propos/", "/recherche/", "/404.html"];
+  const livePublic = () => ALL_PUBLIC.filter((h) => existsSync(join(copy, "dist", h.endsWith("/") ? h + "index.html" : h)));   // l'article existe si le test d'éditeur a tourné
+  const AXE = () => readFileSync(join(ROOT, "node_modules", "axe-core", "axe.min.js"), "utf8");
+  const scanWith = async (page, axe) => {
+    await within(page.evaluate(axe), 20000, `injection d'axe-core sur ${page.url()}`);   // injecté par le protocole du navigateur, hors CSP de la page (un eval dans la page serait refusé)
+    return within(page.evaluate(async () => (await axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] })).violations.map((v) => ({ id: v.id, impact: v.impact, ex: v.nodes[0].target.join(" "), html: v.nodes[0].html.slice(0, 100) }))), 40000, `analyse axe-core de ${page.url()}`);
+  };
+  const auditPublic = async (page, label = "") => {                               // violations WCAG 2.1 AA du site public, thèmes sombre et clair de l'appareil
+    const axe = AXE(), found = new Map();
+    for (const scheme of ["dark", "light"]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const h of livePublic()) {
+        await page.goto(publicSite + h, { waitUntil: "domcontentloaded" });
+        for (const v of await scanWith(page, axe)) { const k = `${label}${scheme} ${v.id}`; if (!found.has(k)) found.set(k, { ...v, where: [] }); found.get(k).where.push("public " + h); }
       }
-    } finally { await page.close(); }
-    assert.deepEqual([...found].map(([k, v]) => `${k} (${v.impact}) ${v.where.slice(0, 3).join(", ")} → ${v.ex} : ${v.html}`), [], "violations d'accessibilité");
-  });
-
-  T("site public sur téléphone (390 px) : aucune page ne déborde, même avec tableau large, code long, adresse et mot sans espace", async () => {
-    const { page } = await open("/admin/extensions", { width: 390, height: 800 });
-    const bad = [];
-    for (const h of ["/", "/article-piege/", "/mon-premier-article-de-test/", "/archives/", "/tags/", "/tags/mobile/", "/a-propos/", "/recherche/", "/404.html"].filter((x) => existsSync(join(copy, "dist", x.endsWith("/") ? x + "index.html" : x)))) {
+    }
+    return [...found].map(([k, v]) => `${k} (${v.impact}) ${v.where.slice(0, 3).join(", ")} → ${v.ex} : ${v.html}`);
+  };
+  const overflowPublic = async (page, label = "") => {                            // pages publiques qui dépassent de l'écran à 390 px
+    await page.setViewportSize({ width: 390, height: 800 }); const bad = [];
+    for (const h of livePublic()) {
       await page.goto(publicSite + h);
       const r = await page.evaluate(() => {
         const W = window.innerWidth, scrolls = (e) => { for (let n = e.parentElement; n && n !== document.body; n = n.parentElement) { const o = getComputedStyle(n).overflowX; if (o === "auto" || o === "scroll" || o === "hidden") return true; } return false; };
         const over = [...document.querySelectorAll("body *")].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.right > W + 1 && !scrolls(e); }).slice(0, 4).map((e) => `${e.tagName.toLowerCase()}${e.className ? "." + String(e.className).split(" ")[0] : ""}→${Math.round(e.getBoundingClientRect().right)}`);
         return { over, scroll: document.documentElement.scrollWidth > W + 1, sw: document.documentElement.scrollWidth };
       });
-      if (r.over.length || r.scroll) bad.push(`${h} : ${r.over.join(", ")} (scrollWidth ${r.sw})`);
+      if (r.over.length || r.scroll) bad.push(`${label}${h} : ${r.over.join(", ")} (scrollWidth ${r.sw})`);
     }
-    await page.close(); assert.deepEqual(bad, [], "pages publiques qui débordent à 390 px");
+    return bad;
+  };
+  const focusProbe = () => page_ => page_.evaluate(() => {
+    const e = document.activeElement; if (!e || e === document.body) return null;
+    const cs = getComputedStyle(e), b = e.getBoundingClientRect();
+    const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || (cs.boxShadow && cs.boxShadow !== "none");
+    return { tag: e.tagName.toLowerCase() + (e.id ? "#" + e.id : e.className ? "." + String(e.className).split(" ")[0] : ""), ring: Boolean(ring), visible: b.width > 0 && b.height > 0, hidden: e.closest("[hidden]") !== null };
+  });
+  const tabThrough = async (page, url, label) => {                                // la touche Tab atteint des éléments visibles qui montrent un contour de focus
+    await page.setViewportSize({ width: 1280, height: 800 }); await page.goto(url); await page.mouse.click(1, 1); const bad = [];
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Tab"); const f = await focusProbe()(page); if (!f) continue;
+      if (f.hidden || !f.visible) bad.push(`${label} : ${f.tag} reçoit le focus sans être visible`); else if (!f.ring) bad.push(`${label} : ${f.tag} n'a pas de contour de focus`);
+    }
+    return bad;
+  };
+
+  T("accessibilité (axe-core, WCAG 2.1 AA) : administration et site public, thèmes sombre et clair — aucune violation", async () => {
+    const axe = AXE(), { page } = await open("/admin/extensions");
+    const adminPages = [...new Set(await page.locator("#side a[href^='/admin/']").evaluateAll((a) => a.map((x) => x.getAttribute("href"))))].filter((h) => !/\/(logout|publish|migration)$/.test(h)).concat(["/admin/posts/new", "/admin/themes"]);
+    const found = new Map();
+    try {
+      for (const scheme of ["dark", "light"]) {
+        await page.emulateMedia({ colorScheme: scheme });
+        for (const h of adminPages) { await page.goto(site + h, { waitUntil: "domcontentloaded" }); for (const v of await scanWith(page, axe)) { const k = `${scheme} ${v.id}`; if (!found.has(k)) found.set(k, { ...v, where: [] }); found.get(k).where.push(h); } }
+      }
+      const violations = [...found].map(([k, v]) => `${k} (${v.impact}) ${v.where.slice(0, 3).join(", ")} → ${v.ex} : ${v.html}`).concat(await auditPublic(page, "Classic · "));
+      assert.deepEqual(violations, [], "violations d'accessibilité");
+    } finally { await page.close(); }
+  });
+
+  T("site public sur téléphone (390 px) : aucune page ne déborde, même avec tableau large, code long, adresse et mot sans espace", async () => {
+    const { page } = await open("/admin/extensions");
+    try { assert.deepEqual(await overflowPublic(page, "Classic · "), [], "pages publiques qui débordent à 390 px"); } finally { await page.close(); }
   });
 
   T("clavier : la touche Tab parcourt les éléments dans un ordre logique et chacun montre un focus visible (administration et site public)", async () => {
     const { page } = await open("/admin/themes");
-    const probe = () => page.evaluate(() => {
-      const e = document.activeElement; if (!e || e === document.body) return null;
-      const cs = getComputedStyle(e), b = e.getBoundingClientRect();
-      const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || (cs.boxShadow && cs.boxShadow !== "none");
-      return { tag: e.tagName.toLowerCase() + (e.id ? "#" + e.id : e.className ? "." + String(e.className).split(" ")[0] : ""), ring: Boolean(ring), visible: b.width > 0 && b.height > 0, hidden: e.closest("[hidden]") !== null, y: Math.round(b.top) };
-    });
-    const bad = [];
-    for (const [label, url] of [["admin", site + "/admin/themes"], ["public", publicSite + "/article-piege/"]]) {
-      await page.goto(url); await page.mouse.click(1, 1);                       // le focus part du haut de la page
-      for (let i = 0; i < 40; i++) {
-        await page.keyboard.press("Tab"); const f = await probe(); if (!f) continue;
-        if (f.hidden || !f.visible) bad.push(`${label} : ${f.tag} reçoit le focus sans être visible`);
-        else if (!f.ring) bad.push(`${label} : ${f.tag} n'a pas de contour de focus`);
-      }
+    try { assert.deepEqual([...new Set([...await tabThrough(page, site + "/admin/themes", "admin"), ...await tabThrough(page, publicSite + "/article-piege/", "public Classic")])], [], "éléments sans focus visible"); } finally { await page.close(); }
+  });
+
+  T("thème Aérien (livré) : aperçu et activation par l'interface, rendu propre au thème, accessibilité sombre et clair, mobile, clavier ; retour à Classic", async () => {
+    const { page } = await open("/admin/themes"), card = (n) => page.locator(".theme", { hasText: n });
+    try {
+      assert.match(await card("Aérien").innerText(), /Livré/); assert.ok(await card("Aérien").locator("img.shot").count(), "aperçu du thème");
+      assert.doesNotMatch(await card("Aérien").innerText(), /Actif/, "livré mais pas activé");
+      await page.emulateMedia({ colorScheme: "light" });
+      await card("Aérien").getByRole("button", { name: "Prévisualiser" }).click(); await page.waitForURL(/\/admin\/themes\/preview\/aerien\//, { timeout: 60000 });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(250, 247, 242)", "papier chaud en clair (aperçu)");
+      assert.match(await page.evaluate(() => getComputedStyle(document.body).fontFamily), /Iowan|Palatino|Georgia|serif/i, "empattements");
+      assert.ok(await page.locator(".extras").count(), "gabarit propre au thème : colonnes latérales sous l'article");
+      await page.emulateMedia({ colorScheme: "dark" });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(29, 26, 23)", "brun profond en sombre (aperçu)");
+      await page.goto(site + "/admin/themes");
+      await card("Aérien").getByRole("button", { name: "Activer" }).click();
+      await page.waitForFunction(() => /Aérien[\s\S]{0,300}Actif/.test(document.querySelector(".themes")?.innerText || ""), null, { timeout: 90000 });
+      for (let i = 0; i < 100 && !/themes\/aerien\/style\.css/.test(readFileSync(join(copy, "dist", "index.html"), "utf8")); i++) await new Promise((r) => setTimeout(r, 300));
+      assert.match(readFileSync(join(copy, "dist", "index.html"), "utf8"), /class="wrap reading"/, "site publié avec le gabarit du thème");
+      assert.ok(existsSync(join(copy, "dist", "themes", "aerien", "style.css")), "feuille de style publiée");
+      const problems = [...await auditPublic(page, "Aérien · "), ...await overflowPublic(page, "Aérien · "), ...await tabThrough(page, publicSite + "/article-piege/", "public Aérien")];
+      assert.deepEqual(problems, [], "défauts du thème Aérien");
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 800 }); await page.emulateMedia({ colorScheme: null });
+      await page.goto(site + "/admin/themes"); await card("Classic").getByRole("button", { name: "Activer" }).click();
+      await page.waitForFunction(() => /Classic[\s\S]{0,300}Actif/.test(document.querySelector(".themes")?.innerText || ""), null, { timeout: 90000 });
+      await page.close();
     }
-    await page.close(); assert.deepEqual([...new Set(bad)], [], "éléments sans focus visible");
   });
 
   T("mobile (390 px) : aucune rubrique du menu ne déborde de l'écran", async () => {

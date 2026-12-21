@@ -4,6 +4,16 @@ Rubrique **Apparence → Thèmes** de l'administration (administrateur uniquemen
 
 **Classic** est livré et actif par défaut : c'est l'apparence habituelle de MD-CMS (clair ou sombre selon l'appareil du lecteur, en-tête, menu, colonnes latérales facultatives, pied de page). Vous pouvez importer d'autres thèmes, les activer, revenir à Classic, et supprimer ceux que vous avez importés.
 
+## Thèmes livrés
+
+| Thème | Esprit | Ce qui change |
+| --- | --- | --- |
+| **Classic** (actif par défaut) | Console sobre, sombre ou clair selon l'appareil | En-tête collé en haut, trois colonnes, cartes encadrées |
+| **Aérien** | Page de livre : papier chaud, empattements, beaucoup d'espace | Colonne de lecture étroite (46 rem), en-tête centré non collant, colonnes latérales **sous** l'article, cartes sans cadre, variante sombre brun profond |
+
+Aérien est aussi un exemple complet de thème : `themes/aerien/` contient un `layout.html` (gabarit propre, avec un conteneur `extras` pour les colonnes latérales), un `style.css` (variables de couleur pour le clair et le sombre, y compris le bouton de thème du site) et une capture. Exportez-le pour partir d'un thème qui fonctionne. Chaque thème livré est contrôlé par les tests : validité, accessibilité WCAG 2.1 AA en clair et en sombre, absence de débordement à 390 px, focus visible au clavier.
+
+
 Un thème est de la **donnée**, jamais du code exécuté. Il peut changer l'apparence (feuille de style, images, polices) et la structure des pages (gabarit), mais ni lire vos données ni exécuter de script chez vos lecteurs.
 
 ## Importer un thème

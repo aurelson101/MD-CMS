@@ -211,7 +211,7 @@ Détails et exploitation : `docs/LANGUES-SECURITE.md`. Langues : `lib/i18n.mjs` 
 
 ## 10. Tests
 
-`npm test` (Node intégré ; `playwright-core` et `axe-core` en dépendances de développement pour le test navigateur ; 101 tests) :
+`npm test` (Node intégré ; `playwright-core` et `axe-core` en dépendances de développement pour le test navigateur ; 103 tests) :
 
 | Fichier | Couvre |
 | --- | --- |
@@ -231,7 +231,7 @@ Par défaut seul SQLite est testé. Avec `TEST_PG_URL` et `TEST_MYSQL_URL` (base
 ```
 build.mjs            générateur du site
 lib/                 Markdown, coloration, diagrammes, contenu, configuration, thèmes (gabarits), plugins, export WordPress
-themes/              thèmes livrés (Classic)
+themes/              thèmes livrés (Classic, Aérien)
 server/              serveur d'administration et API
 affiliate/           moteur d'affiliation Amazon (analyse, encarts, Creators API, IA facultative)
 waf/                 WAF nginx piloté depuis l'administration
