@@ -80,6 +80,12 @@ header { display: flex; gap: 1rem; align-items: center; }
 
 Un thème sans `layout.html` (style seul) garde la structure de Classic.
 
+## Prévisualiser avant d'activer
+
+Le bouton **Prévisualiser** d'un thème génère votre site avec ce thème **dans un dossier à part** (`data/theme-preview/<id>/`) et l'affiche sous `/admin/themes/preview/<id>/`, avec un bandeau « rien n'est publié ». Le site public n'est pas touché : pas de bascule, pas de nouvelle version publiée. La génération prend quelques secondes (autant que la publication, sans copier les médias).
+
+Réservé à l'administrateur. La page d'aperçu est servie avec une politique de sécurité sans script en ligne (seuls les scripts du site, livrés avec MD-CMS, s'exécutent) et les chemins sont confinés au dossier d'aperçu. Les aperçus de plus d'une heure sont effacés à la prochaine génération, et celui d'un thème supprimé disparaît avec lui. Les liens vers des fichiers qui ne font pas partie de l'aperçu (vos images, par exemple) pointent vers le site publié.
+
 ## Créer son thème à partir d'un thème existant
 
 Dans **Administration → Thèmes**, le bouton **Exporter (.zip)** de chaque thème télécharge son archive (manifeste, gabarit, feuille de style, images). Exportez **Classic**, décompressez, changez l'`id` et le `name` dans `theme.json`, modifiez `layout.html` et `style.css`, recompressez, puis importez : c'est le moyen le plus rapide de partir d'un gabarit qui fonctionne. L'archive exportée repasse par la même validation qu'un import.

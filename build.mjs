@@ -16,7 +16,7 @@ import { affiliatePlan, placeInBody } from "./affiliate/render.mjs";
 import { getWaf } from "./waf/config.mjs";
 import { robotsBlocked } from "./waf/bots.mjs";
 import { htaccess, hostingOf, edgeConfig } from "./edge/htaccess.mjs";
-import { loadActiveTheme, copyThemeAssets } from "./lib/themes.mjs";
+import { loadActiveTheme, loadTheme, DEFAULT_THEME, copyThemeAssets } from "./lib/themes.mjs";
 
 process.chdir(ROOT);
 const SITE = getSite();
@@ -25,7 +25,9 @@ const LC = getLangConfig(); SITE.lang = LC.default;
 const DEF = LC.default, DEF_LOCALE = langInfo(DEF, LC)?.locale || "fr_FR", dirAttr = (l) => (langInfo(l, LC)?.dir === "rtl" ? ' dir="rtl"' : "");
 let LOCALE = intlLocale(DEF, LC);
 const RELEASES = join(ROOT, "releases");
-const REL = join(RELEASES, String(Date.now()));
+// Aperçu d'un thème (demandé par l'administration) : même génération, dans un dossier à part ; le site publié n'est pas touché (pas de bascule, pas de médias ni de cartes de partage recopiés)
+const PREVIEW = process.env.PREVIEW_OUT && process.env.PREVIEW_THEME ? { out: process.env.PREVIEW_OUT, theme: process.env.PREVIEW_THEME } : null;
+const REL = PREVIEW ? PREVIEW.out : join(RELEASES, String(Date.now()));
 const OUT = REL;
 const DIST = join(ROOT, "dist");
 // Couleur d'accentuation (réglages) : fichier généré, aucun style inline
@@ -38,7 +40,7 @@ const themeCss = ACCENT ? (() => {
   return { css, v: createHash("md5").update(css).digest("hex").slice(0, 8) };
 })() : null;
 // Thème actif (Apparence → Thèmes) : gabarit de page et feuille de style. Un thème absent ou invalide n'empêche jamais de publier : repli sur Classic.
-const THEME = loadActiveTheme((m) => console.warn(m));
+const THEME = PREVIEW ? (() => { const t = loadTheme(PREVIEW.theme); return { ...t, layout: t.layout || loadTheme(DEFAULT_THEME).layout }; })() : loadActiveTheme((m) => console.warn(m));
 const THEME_URL = `/themes/${THEME.manifest.id}/`;
 const PER_PAGE = Math.min(50, Math.max(1, Number(SITE.perPage) || 6));
 // Fonctionnalités optionnelles (Réglages) : toutes désactivées par défaut
@@ -404,7 +406,7 @@ ${replyForm(p.slug, null)}</section>`;
 };
 
 // ---------- Cartes de partage (Open Graph) : 1200x630 générées pour les articles sans image à la une ----------
-{
+if (!PREVIEW) {
   let sharp = null;
   try { sharp = (await import("sharp")).default; } catch { /* sharp absent : image de repli */ }
   if (sharp) {
@@ -432,10 +434,12 @@ ${replyForm(p.slug, null)}</section>`;
 
 // ---------- Génération ----------
 mkdirSync(OUT, { recursive: true });
-if (existsSync(join(ROOT, ".og-tmp", "og"))) { cpSync(join(ROOT, ".og-tmp", "og"), join(OUT, "og"), { recursive: true }); }
-rmSync(join(ROOT, ".og-tmp"), { recursive: true, force: true });
+if (!PREVIEW) {
+  if (existsSync(join(ROOT, ".og-tmp", "og"))) { cpSync(join(ROOT, ".og-tmp", "og"), join(OUT, "og"), { recursive: true }); }
+  rmSync(join(ROOT, ".og-tmp"), { recursive: true, force: true });
+}
 if (existsSync(join(ROOT, "static"))) cpSync(join(ROOT, "static"), OUT, { recursive: true });
-if (existsSync(join(ROOT, "media"))) cpSync(join(ROOT, "media"), join(OUT, "media"), { recursive: true });
+if (!PREVIEW && existsSync(join(ROOT, "media"))) cpSync(join(ROOT, "media"), join(OUT, "media"), { recursive: true });
 if (themeCss) writeFileSync(join(OUT, "theme.css"), themeCss.css);
 copyThemeAssets(THEME, OUT);
 if (logoName) {
@@ -831,7 +835,7 @@ for (const p of [...listItems("post", { drafts: true }), ...pages]) {
     }
   }
 }
-try { mkdirSync(DATA, { recursive: true }); writeFileSync(join(DATA, "lint.json"), JSON.stringify({ when: new Date().toISOString(), issues })); } catch { /* rapport facultatif */ }
+if (!PREVIEW) try { mkdirSync(DATA, { recursive: true }); writeFileSync(join(DATA, "lint.json"), JSON.stringify({ when: new Date().toISOString(), issues })); } catch { /* rapport facultatif */ }
 
 // ---------- Hébergement mutualisé : en-têtes de cache via .htaccess (inutile et ignoré avec nginx : les fichiers cachés y sont refusés) ----------
 { const ec = edgeConfig(ROOT); if (hostingOf(ec, ROOT) === "shared") writeFileSync(join(OUT, ".htaccess"), htaccess(ec)); }
@@ -858,6 +862,7 @@ const GZ_LEVEL = (() => { try { const l = JSON.parse(readFileSync(join(ROOT, "co
   }
 })(OUT);
 
+if (!PREVIEW) {
 // ---------- Bascule atomique : dist -> releases/<horodatage> ----------
 const removeLink = (p) => { try { unlinkSync(p); } catch { rmdirSync(p); } };
 mkdirSync(RELEASES, { recursive: true });
@@ -873,5 +878,6 @@ try { renameSync(NEXT, DIST); } catch { try { removeLink(DIST); } catch { /* abs
 const current = realpathSync(DIST);
 const old = readdirSync(RELEASES).map((n) => join(RELEASES, n)).sort().slice(0, -3).filter((p) => realpathSync(p) !== current);
 for (const p of old) rmSync(p, { recursive: true, force: true });
+}
 
 console.log(`${posts.length} article(s), ${tags.length} tag(s), ${pages.length} page(s) -> dist/`);

@@ -7,6 +7,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
+import { request as httpRequest } from "node:http";
 import { compileLayout, validateCss, validatePackage } from "../lib/theme.mjs";
 import { readZip, writeZip } from "../server/zip.mjs";
 
@@ -74,7 +75,9 @@ test("Thèmes et plugins : import, activation, génération du site, repli sur C
   const now = Math.floor(Date.now() / 1000), who = async (role) => {
     const id = (await db.run("INSERT INTO users (email, name, pw_hash, must_change, totp_enabled, created_at, role) VALUES (?, ?, 'x', 0, 1, ?, ?)", `${role}@example.com`, role, now, role)).lastInsertRowid, tk = A.randomToken();
     await db.run("INSERT INTO sessions (id, user_id, stage, csrf, created, expires) VALUES (?, ?, 'ok', 'c', ?, ?)", A.sha256(tk), id, now, now + 3600);
-    return (p, o = {}) => fetch(site + p, { method: o.method || "GET", redirect: "manual", body: o.body, headers: { cookie: `__Host-sid=${tk}`, "x-csrf": "c", origin: site, "x-real-ip": "10.4.4.4", "user-agent": "Mozilla/5.0 test", ...(o.headers || {}) } });
+    const call = (p, o = {}) => fetch(site + p, { method: o.method || "GET", redirect: "manual", body: o.body, headers: { cookie: `__Host-sid=${tk}`, "x-csrf": "c", origin: site, "x-real-ip": "10.4.4.4", "user-agent": "Mozilla/5.0 test", ...(o.headers || {}) } });
+    call.raw = (p) => new Promise((ok, no) => { const u = new URL(site); httpRequest({ host: u.hostname, port: u.port, path: p, headers: { cookie: `__Host-sid=${tk}`, "x-real-ip": "10.4.4.4", "user-agent": "Mozilla/5.0 test" } }, (r) => { let b = ""; r.on("data", (d) => (b += d)); r.on("end", () => ok({ status: r.statusCode, body: b })); }).on("error", no).end(); });   // chemin envoyé tel quel (fetch normalise « .. »)
+    return call;
   };
   const admin = await who("admin"), editor = await who("editor"), form = (o) => ({ method: "POST", body: new URLSearchParams({ _csrf: "c", ...o }).toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
   const wait = async (fn, what) => { for (let i = 0; i < 300; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 200)); } assert.fail("délai dépassé : " + what); };
@@ -125,6 +128,25 @@ test("Thèmes et plugins : import, activation, génération du site, repli sur C
   const cl = readZip(Buffer.from(await r.arrayBuffer())); assert.ok(cl.some((e) => e.name === "layout.html") && cl.some((e) => e.name === "theme.json"));
   assert.equal((await admin("/admin/themes/export/..%2f..%2f.env")).status, 404); assert.equal((await admin("/admin/themes/export/inconnu")).status, 404);
   assert.notEqual((await editor("/admin/themes/export/classic")).status, 200, "réservé à l'administrateur");
+
+  // Aperçu : le site est généré avec le thème dans un dossier à part et servi sous /admin/themes/preview/ ; le site publié (dist) ne bouge pas
+  const distBefore = realpathSync(join(copy, "dist")), indexBefore = readDist("index.html");
+  assert.equal((await admin("/admin/themes/preview", { method: "POST", body: "id=sobre", headers: { "content-type": "application/x-www-form-urlencoded", "x-csrf": "faux" } })).status, 403);
+  assert.doesNotMatch((await editor("/admin/themes/preview", form({ id: "sobre" }))).headers.get("location") || "", /preview\/sobre/, "éditeur refusé");
+  assert.match((await admin("/admin/themes/preview", form({ id: "inconnu" }))).headers.get("location"), /e=/, "thème inconnu refusé");
+  assert.match((await admin("/admin/themes/preview", form({ id: "../classic" }))).headers.get("location"), /e=/, "identifiant piégé refusé");
+  r = await admin("/admin/themes/preview", form({ id: "sobre" })); assert.equal(r.status, 303, r.headers.get("location")); assert.equal(r.headers.get("location"), "/admin/themes/preview/sobre/");
+  r = await admin("/admin/themes/preview/sobre/"); const prev = await r.text();
+  assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /text\/html/); assert.match(r.headers.get("content-security-policy"), /script-src 'self'/); assert.doesNotMatch(r.headers.get("content-security-policy"), /unsafe-inline.*script|script-src[^;]*unsafe-inline/);
+  assert.match(prev, /Aperçu du thème <strong>sobre<\/strong> — rien n'est publié/); assert.match(prev, /href="\/admin\/themes\/preview\/sobre\/themes\/sobre\/style\.css\?v=[0-9a-f]{8}"/, "la feuille du thème est lue dans l'aperçu");
+  assert.match(prev, /<a href="\/admin\/themes\/preview\/sobre\/" class="brand">/, "les liens internes restent dans l'aperçu");
+  r = await admin("/admin/themes/preview/sobre/themes/sobre/style.css"); assert.equal(r.status, 200); assert.match(r.headers.get("content-type"), /text\/css/);
+  assert.equal((await admin("/admin/themes/preview/sobre/themes/sobre/assets/fond.png")).status, 200);
+  for (const bad of ["/admin/themes/preview/sobre/..%2f..%2f.env", "/admin/themes/preview/sobre/%2e%2e/%2e%2e/config/site.json", "/admin/themes/preview/sobre/%00", "/admin/themes/preview/..%2fclassic/", "/admin/themes/preview/Sobre/", "/admin/themes/preview/sobre/inexistant.html"])
+    { const r1 = await admin.raw(bad); assert.notEqual(r1.status, 200, bad); assert.doesNotMatch(r1.body, /SESSION|ADMIN_|"title"/, bad); }
+  assert.equal(realpathSync(join(copy, "dist")), distBefore, "le site publié n'a pas été remplacé"); assert.equal(readDist("index.html"), indexBefore); assert.doesNotMatch(readDist("index.html"), /themes\/sobre/);
+  assert.equal((await db.get("SELECT COUNT(*) n FROM audit WHERE event = 'theme_preview'")).n >= 1, true);
+  assert.notEqual((await editor("/admin/themes/preview/sobre/")).status, 200, "aperçu réservé à l'administrateur");
 
   // Activation : le site est régénéré avec le gabarit, la feuille et les images du thème
   assert.equal((await admin("/admin/themes/activate", form({ id: "../classic" }))).headers.get("location").includes("e="), true);

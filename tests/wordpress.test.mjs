@@ -260,9 +260,12 @@ test("Serveur : accès réservé à l'administrateur, envoi et import par l'inte
 test("Menu WordPress : deux niveaux au plus, 30 entrées au plus, orphelins remontés, adresses refusées, liens de l'ancien site relatifs", () => {
   const e = (id, parent, title, url, extra = {}) => ({ id, parent, order: id, title, type: "custom", objectId: 0, url, ...extra });
   const r = buildMenu([e(1, 0, "A", "https://www.old.example.org/a/?x=1#top"), e(2, 1, "B", "/b/"), e(3, 2, "C (petit-enfant)", "/c/"), e(4, 99, "Orphelin", "/o/"), e(5, 0, "", "/vide/"), e(6, 0, "Tab", "java\tscript:x"), e(7, 0, "Tax", "", { type: "taxonomy", objectId: 4 })],
-    { base: "https://old.example.org", resolve: () => null });
-  assert.deepEqual(r.items, [{ label: "A", url: "/a/#top", children: [{ label: "B", url: "/b/" }, { label: "C (petit-enfant)", url: "/c/" }] }, { label: "Orphelin", url: "/o/" }, { label: "Tax", url: "/tags/" }]);   // un orphelin (parent absent de l'export) remonte au premier niveau
+    { base: "https://old.example.org", resolve: () => null, term: (id) => (id === 4 ? "Cuisine & co" : ""), hasTag: (slug) => slug === "cuisine-co" });
+  assert.deepEqual(r.items, [{ label: "A", url: "/a/#top", children: [{ label: "B", url: "/b/" }, { label: "C (petit-enfant)", url: "/c/" }] }, { label: "Orphelin", url: "/o/" }, { label: "Tax", url: "/tags/cuisine-co/" }]);   // un orphelin (parent absent de l'export) remonte au premier niveau
   assert.equal(r.skipped, 2);                                                   // titre vide, adresse piégée
+  // rubrique sans adresse (« # ») : prend l'adresse de sa première entrée enfant, même si l'enfant précède son parent dans le fichier ; sans enfant utilisable, elle est écartée
+  const h = buildMenu([e(2, 1, "Enfant", "/enfant/"), e(1, 0, "Rubrique", "#"), e(3, 0, "Seule", "#"), e(4, 0, "Tag absent", "", { type: "taxonomy", objectId: 9 })], { term: () => "Inconnu", hasTag: () => false });
+  assert.deepEqual(h.items, [{ label: "Rubrique", url: "/enfant/", children: [{ label: "Enfant", url: "/enfant/" }] }]); assert.equal(h.skipped, 2);
   const many = buildMenu(Array.from({ length: 80 }, (_, i) => e(i + 1, 0, `M${i}`, `/m${i}/`)));
   assert.equal(many.items.length, 30); assert.equal(many.skipped, 50);
   assert.deepEqual(buildMenu([e(1, 0, "x".repeat(200), "/x/")]).items[0].label.length, 60);

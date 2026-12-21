@@ -2,8 +2,10 @@
 //  - Plugins : ceux livrés avec MD-CMS s'activent et se désactivent ; l'import de plugins tiers est volontairement fermé (docs/EXTENSIONS.md).
 //  - Thèmes : Classic est livré et actif par défaut ; on peut importer un thème (archive .zip : style, gabarit de page, images), l'activer, le supprimer.
 // Un thème est de la donnée vérifiée (lib/theme.mjs), jamais du code exécuté.
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, existsSync, statSync, readdirSync, rmSync, renameSync, mkdirSync, realpathSync } from "node:fs";
+import { join, sep, extname } from "node:path";
+import { execFile } from "node:child_process";
+import { ROOT, DATA } from "../lib/config.mjs";
 import { esc } from "../lib/markdown.mjs";
 import { listPlugins, findPlugin, setActive, isActive, activeMenus } from "../lib/plugins.mjs";
 import { listThemes, loadTheme, themeFiles, setActiveTheme, installTheme, removeTheme, validatePackage, activeThemeId } from "../lib/themes.mjs";
@@ -16,6 +18,35 @@ const CORE = [["monetisation", "Monétisation", "Moteur d'affiliation (désactiv
 
 // À appeler au démarrage et après chaque (dés)activation : le menu reflète les plugins actifs
 export const syncMenus = () => provideMenu(activeMenus());
+
+// Aperçu d'un thème : le site est généré avec ce thème dans data/theme-preview/<id>/ (build.mjs en mode PREVIEW_OUT), sans toucher au site publié, puis servi sous
+// /admin/themes/preview/<id>/. Réponses : chemins confinés au dossier, CSP sans script en ligne (seuls les scripts du site, livrés avec MD-CMS), jamais mis en cache.
+const PREVIEW_DIR = () => join(DATA, "theme-preview");
+const MIME = { html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8", mjs: "text/javascript; charset=utf-8", json: "application/json", xml: "application/xml", txt: "text/plain; charset=utf-8", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif", ico: "image/x-icon", svg: "image/svg+xml", woff: "font/woff", woff2: "font/woff2", webmanifest: "application/manifest+json" };
+const PREVIEW_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// URL → fichier du dossier d'aperçu (jamais en dehors de lui, liens symboliques compris) ; « /dossier/ » sert son index.html
+function previewFile(dir, urlPath) {
+  let p; try { p = decodeURIComponent(urlPath); } catch { return null; }
+  if (p.includes("\0") || p.includes("\\") || p.split("/").includes("..")) return null;
+  let f = join(dir, p); try { if (statSync(f).isDirectory()) f = join(f, "index.html"); const real = realpathSync(f), root = realpathSync(dir); return real.startsWith(root + sep) && statSync(real).isFile() ? real : null; } catch { return null; }
+}
+let previewBusy = false;
+const buildPreview = (id) => new Promise((resolve, reject) => {
+  if (previewBusy) return reject(new Error("Un aperçu est déjà en cours de génération : patientez quelques secondes."));
+  previewBusy = true;
+  const base = PREVIEW_DIR(), tmp = join(base, `.${id}.${Date.now()}`), dest = join(base, id);
+  mkdirSync(base, { recursive: true });
+  execFile(process.execPath, ["--no-warnings", join(ROOT, "build.mjs")], { cwd: ROOT, timeout: 120_000, env: { ...process.env, PREVIEW_OUT: tmp, PREVIEW_THEME: id } }, (err, out, errOut) => {
+    previewBusy = false;
+    if (err) { rmSync(tmp, { recursive: true, force: true }); return reject(new Error(`Génération de l'aperçu impossible : ${String(errOut || out || err.message).split("\n").filter(Boolean).pop()?.slice(0, 160) || "erreur"}`)); }
+    try {
+      rmSync(dest, { recursive: true, force: true }); renameSync(tmp, dest);
+      for (const n of readdirSync(base)) { const d = join(base, n); if (n !== id && Date.now() - statSync(d).mtimeMs > 3_600_000) rmSync(d, { recursive: true, force: true }); }   // vieux aperçus et restes d'échec
+      resolve(dest);
+    } catch (e) { reject(e); }
+  });
+});
+export const removePreview = (id) => { if (THEME_ID.test(String(id))) rmSync(join(PREVIEW_DIR(), id), { recursive: true, force: true }); };
 
 export function createExtensions(D) {
   const { V, send, redirect, gate, ctxOf, csrfOk, readBody, json, audit, rebuild } = D;
@@ -37,7 +68,7 @@ export function createExtensions(D) {
 <ul class="themes">${listThemes().map((t) => `<li class="theme${t.active ? " on" : ""}">${t.screenshot ? `<img class="shot" src="/admin/themes/shot/${esc(t.id)}" alt="Aperçu du thème ${esc(t.name)}" loading="lazy" width="240" height="150">` : `<div class="shot none" aria-hidden="true">${esc(t.name.slice(0, 2))}</div>`}
 <div><strong>${esc(t.name)}</strong> <span class="muted">v${esc(t.version)}${t.author ? ` · ${esc(t.author)}` : ""}</span> ${t.active ? '<span class="pill ok">Actif</span>' : ""}${t.builtin ? ' <span class="pill">Livré</span>' : ""}
 ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p>${esc(t.description || "")}</p><p class="muted">${[t.hasLayout ? "gabarit de page" : "", t.hasCss ? "feuille de style" : ""].filter(Boolean).join(" · ") || "—"}</p>`}
-<p class="row">${t.broken ? "" : `<a class="btn ghost sm" href="/admin/themes/export/${esc(t.id)}" download>Exporter (.zip)</a>`}${t.active || t.broken ? "" : post(ctx, "/admin/themes/activate", { id: t.id }, "Activer", "btn sm", "Activer ce thème ? Le site sera régénéré avec ce thème.")}${t.builtin || t.active ? "" : post(ctx, "/admin/themes/delete", { id: t.id }, "Supprimer", "btn bad sm", `Supprimer le thème ${t.name} ?`)}</p></div></li>`).join("")}</ul></div>
+<p class="row">${t.active || t.broken ? "" : post(ctx, "/admin/themes/preview", { id: t.id }, "Prévisualiser", "btn ghost sm")}${t.broken ? "" : `<a class="btn ghost sm" href="/admin/themes/export/${esc(t.id)}" download>Exporter (.zip)</a>`}${t.active || t.broken ? "" : post(ctx, "/admin/themes/activate", { id: t.id }, "Activer", "btn sm", "Activer ce thème ? Le site sera régénéré avec ce thème.")}${t.builtin || t.active ? "" : post(ctx, "/admin/themes/delete", { id: t.id }, "Supprimer", "btn bad sm", `Supprimer le thème ${t.name} ?`)}</p></div></li>`).join("")}</ul></div>
 <div class="card"><h2>Importer un thème</h2><p class="muted">Archive <code>.zip</code> (8 Mo maximum) contenant <code>theme.json</code> et au moins un <code>layout.html</code> (gabarit de page) ou un <code>style.css</code>, plus des images et polices dans <code>assets/</code>. Un thème est de la <strong>donnée</strong>, pas du code : pas de script, pas de ressource externe, gabarit limité à des balises autorisées. Il est vérifié à l'import et installé <strong>inactif</strong> : l'activer est un second geste. Format et exemple : <code>docs/THEMES.md</code>.</p>
 <form id="theme-form" class="stack"><label>Archive du thème<input type="file" id="theme-file" accept=".zip,application/zip"></label><p><button class="btn" id="theme-go" type="submit">Importer le thème</button></p></form><div id="theme-out" hidden aria-live="polite"></div></div>`, { ...ctx, active: "themes" });
 
@@ -60,6 +91,22 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p
           res.writeHead(200, { "content-type": "application/zip", "content-disposition": `attachment; filename="${id}.zip"`, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-length": buf.length }); return res.end(buf);
         } catch { return send(res, 404, ""); }
       }
+      if (area === "themes" && sub.startsWith("preview/")) {
+        const m = path.match(/^\/admin\/themes\/preview\/([a-z0-9][a-z0-9-]{0,40})(\/.*)?$/); if (!m || !THEME_ID.test(m[1])) return send(res, 404, "");
+        const dir = join(PREVIEW_DIR(), m[1]);
+        if (!existsSync(dir)) return redirect(res, `/admin/themes?e=${encodeURIComponent("Aperçu non généré : cliquez sur Prévisualiser.")}`);
+        const file = previewFile(dir, m[2] || "/"); if (!file) return send(res, 404, "");
+        const ext = extname(file).slice(1).toLowerCase(), head = { "content-type": MIME[ext] || "application/octet-stream", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "content-security-policy": PREVIEW_CSP, "referrer-policy": "no-referrer" };
+        if (ext === "woff" || ext === "woff2") head["access-control-allow-origin"] = "*";
+        let body = readFileSync(file);
+        if (ext === "html") {                                                    // liens vers les fichiers de l'aperçu : restent dans l'aperçu ; le reste (médias…) pointe vers le site publié
+          const prefix = `/admin/themes/preview/${m[1]}`;
+          let html = body.toString("utf8").replace(/\b(href|src|action|poster)="(\/(?!\/)[^"#?]*)([^"]*)"/g, (all, attr, pth, rest) => (previewFile(dir, pth) ? `${attr}="${prefix}${pth}${rest}"` : all));
+          const bar = `<div style="position:sticky;top:0;z-index:99999;background:#1f2937;color:#fff;font:14px system-ui,sans-serif;padding:.5rem 1rem;display:flex;gap:1rem;justify-content:space-between"><span>Aperçu du thème <strong>${esc(m[1])}</strong> — rien n'est publié</span><a style="color:#9ad" href="/admin/themes">← Retour aux thèmes</a></div>`;
+          html = html.replace(/<body[^>]*>/, (b) => b + bar); body = Buffer.from(html);
+        }
+        head["content-length"] = body.length; res.writeHead(200, head); return res.end(body);
+      }
       if (sub) return redirect(res, `/admin/${area}`);
       const x = { ok: V.MESSAGES[q.get("m")] || "", err: q.get("e") ? String(q.get("e")).slice(0, 200) : "" };
       return send(res, 200, area === "themes" ? themesPage(ctx, x) : extensionsPage(ctx, x));
@@ -77,7 +124,11 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p
         const id = String(f.id); setActiveTheme(id);
         await audit(s.user.id, "theme_activate", req, id); await rebuild(); return back(res, "/admin/themes", "theme-on");
       }
-      if (area === "themes" && sub === "delete") { const id = String(f.id); removeTheme(id); await audit(s.user.id, "theme_delete", req, id); return back(res, "/admin/themes", "theme-del"); }
+      if (area === "themes" && sub === "preview") {
+        const id = String(f.id); if (!THEME_ID.test(id)) throw new Error("Identifiant de thème invalide."); loadTheme(id);       // refuse un thème absent ou invalide
+        await buildPreview(id); await audit(s.user.id, "theme_preview", req, id); return redirect(res, `/admin/themes/preview/${id}/`);
+      }
+      if (area === "themes" && sub === "delete") { const id = String(f.id); removeTheme(id); removePreview(id); await audit(s.user.id, "theme_delete", req, id); return back(res, "/admin/themes", "theme-del"); }
     } catch (e) { return redirect(res, `/admin/${area}?e=${encodeURIComponent(String(e.message).slice(0, 180))}`); }
     return redirect(res, `/admin/${area}`);
   }

@@ -210,7 +210,8 @@ export function createWpImport(D) {
           const it = byId.get(id);                                           // déjà présent dans le blog (conflit « ne pas toucher »)
           return it && !hidden(it) && readItem(it.type, it.slug) ? { url: `/${it.slug}/`, title: it.title } : null;
         };
-        const m = buildMenu(wx.menus.get(o.menu), { resolve, base });
+        const tagSlugs = new Set(saved.filter((p) => p.it.kind === "post" && !hidden(p.it)).flatMap((p) => [...p.it.tags, ...p.it.categories]).map((t) => slugify(t)));
+        const m = buildMenu(wx.menus.get(o.menu), { resolve, term: (id) => wx.terms.get(id) || "", hasTag: (slug) => tagSlugs.has(slug), base });
         if (!m.items.length) warn(`Menu « ${o.menu} » : aucune entrée reprise (contenus non importés ou liens vides). Le menu actuel est conservé.`);
         else {
           const f = join(ROOT, "config", "menu.json"); mkdirSync(join(ROOT, "config"), { recursive: true });
