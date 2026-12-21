@@ -3,13 +3,14 @@
 //   2. Choix des options → import en tâche de fond : images téléchargées dans la médiathèque, articles et pages convertis en Markdown,
 //      commentaires approuvés, anciennes adresses redirigées. Le site n'est régénéré qu'à la fin : pendant l'import, les visiteurs ne voient rien.
 // Aucune route publique : tout passe par /admin/… (session, MFA, CSRF, rôle administrateur).
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, chmodSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { randomBytes } from "node:crypto";
 import { DATA, ROOT } from "../lib/config.mjs";
 import { slugify } from "../lib/markdown.mjs";
-import { saveItem, readItem, RESERVED, todayParis } from "../lib/content.mjs";
+import { saveItem, readItem, listItems, RESERVED, todayParis } from "../lib/content.mjs";
+import { history as backupHistory } from "../backup/run.mjs";
 import { allLanguages } from "../lib/i18n.mjs";
 import { buildMenu, parseWxr, prepare, toMarkdown, imageUrls, describe } from "../lib/wordpress.mjs";
 import { fetchImage } from "./fetchimg.mjs";
@@ -59,6 +60,15 @@ export function createWpImport(D) {
     writeSecret(XML, xml);
     writeSecret(STATUS, JSON.stringify({ analysis: a, job: null })); job = null;
     return a;
+  }
+
+  // ---------- Vérifications avant import : ce que l'administrateur doit savoir avant de lancer ----------
+  async function preflight() {
+    let sharp = false; try { await import("sharp"); sharp = true; } catch { /* conversion d'images indisponible */ }
+    let backup = null; try { const h = backupHistory().find((x) => x.ok); backup = h ? { at: h.at } : null; } catch { /* module de sauvegarde absent */ }
+    let free = null; try { const st = statfsSync(ROOT); free = st.bavail * st.bsize; } catch { /* non disponible sur cette plateforme */ }
+    let posts = 0, pages = 0; try { posts = listItems("post", { drafts: true }).length; pages = listItems("page", { drafts: true }).length; } catch { /* dossier vide */ }
+    return { sharp, backup, free, posts, pages };
   }
 
   // ---------- Import ----------
@@ -154,12 +164,13 @@ export function createWpImport(D) {
 
       // 4. Écriture des articles et pages
       setJob({ phase: "Écriture des articles", total: plan.length, done: 0 });
-      const saved = [], redirects = {};
+      const saved = [], redirects = {}, files = new Set(), nested = [];
       for (const [k, p] of plan.entries()) {
         if (cancel) throw new Error("Import annulé.");
         const { it, slug, mode } = p;
         try {
           const md = toMarkdown(prepared.get(it.id), { base, mapImg, mapLink, attachmentUrls: attUrls });
+          for (const m of md.matchAll(/\]\((https?:\/\/[^)\s]+\/wp-content\/uploads\/[^)\s]+\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|zip|rar|7z|gz|epub|csv|mp3|mp4|mov|m4a|ogg|webm))\)/gi)) if (host(m[1]) === siteHost) files.add(m[1]);
           const th = wx.attachments.get(it.thumb), cover = (th && local.get(th.url)) || (md.match(/!\[[^\]]*\]\((\/media\/[a-z0-9._-]+)\)/) || [])[1] || "";
           const draft = Boolean(o.allDraft) || it.password || it.status === "draft" || it.status === "pending" || it.status === "private";   // un contenu protégé par mot de passe n'est jamais publié tel quel
           if (mode === "replace" && readItem(it.kind, slug)) snapshot(it.kind, slug);
@@ -170,7 +181,7 @@ export function createWpImport(D) {
           (mode === "replace" ? rep.replaced : rep.created).push({ slug, title: it.title, kind: it.kind, ...(mode === "renamed" ? { renamed: it.slug } : {}), ...(draft ? { draft: true } : {}) });
           saved.push(p);
           try { const old = normPath(new URL(it.link).pathname); if (host(it.link) === siteHost && old !== normPath(`/${slug}/`) && old !== "/" && Object.keys(redirects).length < MAX_REDIRECTS) redirects[`${old}/`] = `/${slug}/`; } catch { /* lien absent */ }
-          if (it.parent) warn(`« ${it.title} » : la page parente n'est pas conservée (les pages MD-CMS sont à plat).`);
+          if (it.parent) nested.push(it.title || slug);
         } catch (e) { err(`${it.title || it.slug} : ${String(e.message).slice(0, 120)}`); }
         setJob({ done: k + 1 });
       }
@@ -200,6 +211,9 @@ export function createWpImport(D) {
         const merged = { ...cur, ...redirects }; rep.redirects = Object.keys(redirects).length;
         writeFileSync(`${REDIRECTS}.tmp`, JSON.stringify(merged, null, 1)); renameSync(`${REDIRECTS}.tmp`, REDIRECTS);
       }
+
+      if (nested.length) warn(`${nested.length} page(s) étaient des sous-pages d'une autre (${nested.slice(0, 3).map((t) => `« ${t} »`).join(", ")}${nested.length > 3 ? "…" : ""}) : MD-CMS n'a pas de hiérarchie de pages, elles sont à plat. Reprenez la structure dans le menu (l'import du menu la conserve).`);
+      if (files.size) { rep.files = [...files].slice(0, 100); warn(`${files.size} fichier(s) lié(s) (PDF, archives, audio…) restent hébergés sur votre ancien site : gardez-le en ligne, ou téléchargez-les puis déposez-les vous-même. Exemple : ${[...files][0]}`); }
 
       // 7. Menu du site (facultatif) : l'ancien menu est conservé dans config/menu.avant-wordpress.json
       if (o.menu && wx.menus.has(o.menu)) {
@@ -235,6 +249,7 @@ export function createWpImport(D) {
 
   // ---------- Page ----------
   const page = (ctx) => V.layout("Migration WordPress", `<div class="bar"><h1>Migration WordPress</h1></div>
+<div class="card tight" id="wp-pre"><h2>Avant de commencer</h2><ul id="wp-pre-list" class="stack"><li class="muted">Vérification…</li></ul></div>
 <div class="card tight"><h2>1 · Exporter depuis WordPress</h2>
 <p class="muted">Dans l'administration de WordPress : <strong>Outils → Exporter → Tout le contenu → Télécharger le fichier d'exportation</strong>. Vous obtenez un fichier <code>.xml</code> (64 Mo maximum, <code>.xml.gz</code> accepté). Vos articles, pages, brouillons, catégories, étiquettes, commentaires et la liste des images y figurent ; les images elles-mêmes sont téléchargées depuis votre ancien site, qui doit donc rester en ligne pendant l'import.</p></div>
 <div class="card tight"><h2>2 · Envoyer et analyser</h2>
@@ -257,7 +272,8 @@ export function createWpImport(D) {
 <label>Si une adresse existe déjà dans le blog<select name="onConflict"><option value="skip">Ne pas toucher à l'existant (recommandé)</option><option value="rename">Importer sous une adresse voisine (…-2)</option><option value="replace">Remplacer (l'ancienne version reste dans l'historique)</option></select></label>
 <p><button class="btn" id="wp-go" type="submit">Lancer l'import</button> <button class="btn ghost" id="wp-clear" type="button">Effacer le fichier envoyé</button></p></form></div>
 <div class="card tight" id="wp-job" hidden aria-live="polite"><h2>Avancement</h2><p id="wp-phase"></p><progress id="wp-bar" max="100" value="0"></progress><div id="wp-report"></div>
-<p><button class="btn ghost" id="wp-cancel" type="button" hidden>Annuler</button></p></div>`, { ...ctx, active: "migration" });
+<p><button class="btn ghost" id="wp-cancel" type="button" hidden>Annuler</button></p></div>
+<div class="card tight" id="wp-next" hidden><h2>Et maintenant ?</h2><div id="wp-next-body"></div></div>`, { ...ctx, active: "migration" });
 
   // ---------- Routes ----------
   async function upload(req, res, s) {
@@ -271,7 +287,12 @@ export function createWpImport(D) {
     const s = await gate(req, res); if (!s) return;
     const sub = path.replace(/^\/admin\/migration\/?/, "").replace(/\/$/, "");
     if (req.method === "GET" && !sub) return send(res, 200, page(await ctxOf(s)));
-    if (req.method === "GET" && sub === "status") { const cur = readJson(STATUS, {}); return json(res, 200, { analysis: cur.analysis || null, job: job ? { ...job, report: job.report } : null, hasFile: existsSync(XML) }); }
+    if (req.method === "GET" && sub === "status") { const cur = readJson(STATUS, {}); return json(res, 200, { preflight: await preflight(), analysis: cur.analysis || null, job: job ? { ...job, report: job.report } : null, hasFile: existsSync(XML) }); }
+    if (req.method === "GET" && sub === "report") {                                  // rapport d'import à conserver (JSON) : éléments créés, ignorés, avertissements, erreurs
+      const cur = readJson(STATUS, {}); if (!cur.job?.report) return send(res, 404, V.simplePage("Aucun rapport", "Lancez d'abord un import.", ["/admin/migration", "Retour"]));
+      const body = Buffer.from(JSON.stringify({ site: cur.analysis?.site || null, state: cur.job.state, started: cur.job.started, finished: cur.job.finished, options: cur.job.options, report: cur.job.report }, null, 2));
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "content-disposition": 'attachment; filename="rapport-import-wordpress.json"', "cache-control": "no-store", "x-content-type-options": "nosniff", "content-length": body.length }); return res.end(body);
+    }
     if (req.method !== "POST") return redirect(res, "/admin/migration");
     if (!csrfOk(req, s, null)) return json(res, 403, { error: "csrf" });
     if (sub === "run") {

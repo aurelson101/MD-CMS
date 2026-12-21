@@ -999,11 +999,45 @@ for (const f of document.querySelectorAll("form.nl-send")) {
     if (j.state === "done") { const p = el("p"); const a = el("a", "Voir les articles"); a.href = "/admin/posts"; p.append(a); out.append(p); }
   }
 
+  // Avant de commencer : sauvegarde récente, images, espace disque, contenu existant
+  function showPreflight(pf) {
+    const ul = $("wp-pre-list"); if (!ul || !pf) return; ul.replaceChildren();
+    const row = (ok, text, link) => { const li = el("li"); li.append(el("span", ok ? "✓ " : "⚠ ", ok ? "ok" : "warn")); li.append(document.createTextNode(text)); if (link) { li.append(document.createTextNode(" ")); const a = el("a", link[0]); a.href = link[1]; li.append(a); } ul.append(li); };
+    const age = pf.backup ? (Date.now() - Date.parse(pf.backup.at)) / 3600_000 : null;
+    if (pf.backup && age < 24 * 7) row(true, "Dernière sauvegarde réussie : " + new Date(pf.backup.at).toLocaleString("fr-FR") + ".", ["Voir les sauvegardes", "/admin/backup"]);
+    else row(false, pf.backup ? "La dernière sauvegarde date de plus d'une semaine." : "Aucune sauvegarde réussie.", ["Faites-en une avant d'importer", "/admin/backup"]);
+    row(true, "Un import ajoute des fichiers (articles, pages, images) : vous pouvez aussi télécharger un export complet de votre blog.", ["Exporter", "/admin/transfer"]);
+    row(pf.sharp, pf.sharp ? "Conversion des images en WebP disponible." : "La conversion d'images (sharp) n'est pas installée : les images ne pourront pas être copiées.");
+    if (pf.free !== null) row(pf.free > 500 * 1024 * 1024, "Espace disque libre : " + (pf.free / 1048576 >= 1024 ? (pf.free / 1073741824).toFixed(1) + " Go" : Math.round(pf.free / 1048576) + " Mo") + (pf.free > 500 * 1024 * 1024 ? "." : " : prévoyez de la place pour les images."));
+    row(true, pf.posts + " article(s) et " + pf.pages + " page(s) existent déjà dans ce blog" + (pf.posts + pf.pages ? " : l'import s'y ajoute, vous choisirez quoi faire des adresses en double." : "."));
+    row(true, "Votre ancien site WordPress doit rester en ligne pendant l'import : les images sont téléchargées depuis celui-ci.");
+  }
+
+  // Et maintenant ? : liens vers ce qui vient d'être créé, suites à donner, désactivation du plugin
+  function showNext(j) {
+    const box = $("wp-next"), body = $("wp-next-body"); if (!box) return;
+    if (!j || j.state !== "done" || !j.report) { box.hidden = true; return; }
+    const r = j.report, items = r.created.concat(r.replaced); body.replaceChildren();
+    const p1 = el("p", items.length + " élément(s) à relire. Les brouillons restent invisibles tant que vous ne les publiez pas."); body.append(p1);
+    const ul = el("ul");
+    for (const x of items.slice(0, 15)) { const li = el("li"); const a = el("a", x.title || x.slug); a.href = "/admin/" + (x.kind === "page" ? "pages" : "posts") + "/" + encodeURIComponent(x.slug); li.append(a); if (x.draft) li.append(el("small", " (brouillon)", "muted")); ul.append(li); }
+    body.append(ul); if (items.length > 15) body.append(el("p", "… et " + (items.length - 15) + " autre(s) dans la liste des articles.", "muted"));
+    const nav = el("p", undefined, "row");
+    for (const [label, href, ext] of [["Tous les articles", "/admin/posts"], ["Les pages", "/admin/pages"], ["Menu du site", "/admin/menu"], ["Voir le site ↗", "/", true], ["Télécharger le rapport", "/admin/migration/report"]]) { const a = el("a", label, "btn ghost sm"); a.href = href; if (ext) { a.target = "_blank"; a.rel = "noopener"; } nav.append(a); }
+    body.append(nav);
+    if (r.files && r.files.length) body.append(el("p", r.files.length + " fichier(s) lié(s) (PDF, archives…) restent sur l'ancien site : ne le fermez pas tant que vous ne les avez pas récupérés.", "muted"));
+    const f = el("form"); f.method = "post"; f.action = "/admin/extensions/toggle"; f.className = "inl";
+    for (const [n, v] of [["_csrf", csrf], ["id", "wordpress-import"], ["active", "0"]]) { const i = el("input"); i.type = "hidden"; i.name = n; i.value = v; f.append(i); }
+    const b = el("button", "Migration terminée : désactiver le plugin", "btn ghost sm"); b.type = "submit"; f.append(b);
+    body.append(el("p", "Le plugin n'est plus utile une fois la migration terminée ; vous pourrez le réactiver à tout moment. Vos contenus importés ne sont pas touchés.", "muted"), f);
+    box.hidden = false;
+  }
+
   async function refresh() {
     let s; try { s = await (await fetch("/admin/migration/status", { headers: { accept: "application/json" } })).json(); } catch { return; }
-    showAnalysis(s.analysis);
+    showPreflight(s.preflight); showAnalysis(s.analysis);
     $("wp-options").hidden = !s.hasFile || (s.job && s.job.state === "running");
-    showJob(s.job);
+    showJob(s.job); showNext(s.job);
     clearTimeout(timer);
     if (s.job && s.job.state === "running") timer = setTimeout(refresh, 2000);
   }

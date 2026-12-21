@@ -16,7 +16,7 @@ const cdata = (s) => `<![CDATA[${s}]]>`;
 const item = (o) => `<item><title>${cdata(o.title || "")}</title><link>${o.link || ""}</link><dc:creator>${cdata("admin")}</dc:creator><content:encoded>${cdata(o.html || "")}</content:encoded>
 <excerpt:encoded>${cdata(o.excerpt || "")}</excerpt:encoded><wp:post_id>${o.id}</wp:post_id><wp:post_date>${o.date || "2020-05-12 14:30:00"}</wp:post_date><wp:post_name>${cdata(o.name || "")}</wp:post_name>
 <wp:status>${cdata(o.status || "publish")}</wp:status><wp:post_password>${cdata(o.password || "")}</wp:post_password><wp:is_sticky>${o.sticky ? 1 : 0}</wp:is_sticky><wp:post_type>${cdata(o.type || "post")}</wp:post_type><wp:post_parent>${o.parent || 0}</wp:post_parent><wp:comment_status>${cdata(o.cstatus || "open")}</wp:comment_status>
-${(o.cats || []).map(([d, n, nice]) => `<category domain="${d}" nicename="${nice}">${cdata(n)}</category>`).join("")}${o.thumb ? `<wp:postmeta><wp:meta_key>${cdata("_thumbnail_id")}</wp:meta_key><wp:meta_value>${cdata(o.thumb)}</wp:meta_value></wp:postmeta>` : ""}
+${(o.cats || []).map(([d, n, nice]) => `<category domain="${d}" nicename="${nice}">${cdata(n)}</category>`).join("")}${o.thumb ? `<wp:postmeta><wp:meta_key>${cdata("_thumbnail_id")}</wp:meta_key><wp:meta_value>${cdata(o.thumb)}</wp:meta_value></wp:postmeta>` : ""}${Object.entries(o.meta || {}).map(([k, v]) => `<wp:postmeta><wp:meta_key>${cdata(k)}</wp:meta_key><wp:meta_value>${cdata(v)}</wp:meta_value></wp:postmeta>`).join("")}
 ${o.url ? `<wp:attachment_url>${cdata(o.url)}</wp:attachment_url>` : ""}${(o.comments || []).map((c) => `<wp:comment><wp:comment_id>${c.id}</wp:comment_id><wp:comment_author>${cdata(c.author)}</wp:comment_author><wp:comment_author_email>${cdata("x@example.com")}</wp:comment_author_email>
 <wp:comment_date>${c.local || "2020-05-13 10:00:00"}</wp:comment_date><wp:comment_date_gmt>${c.gmt ?? c.date ?? "2020-05-13 08:00:00"}</wp:comment_date_gmt><wp:comment_content>${cdata(c.body)}</wp:comment_content><wp:comment_approved>${cdata(c.ok ?? "1")}</wp:comment_approved><wp:comment_type>${cdata(c.type ?? "comment")}</wp:comment_type><wp:comment_parent>${c.parent || 0}</wp:comment_parent></wp:comment>`).join("")}</item>`;
 const wxr = (items) => `<?xml version="1.0" encoding="UTF-8" ?><rss version="2.0" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:wp="http://wordpress.org/export/1.2/">
@@ -29,7 +29,9 @@ const FIXTURE = wxr([
   item({ id: 10, title: "Premier &amp; meilleur", name: "premier", link: `${SITE}/2020/05/premier/`, thumb: 20, cats: [["category", "Uncategorized", "uncategorized"], ["post_tag", "Cuisine", "cuisine"], ["category", "Voyages", "voyages"]],
     html: `<p>Salut <strong>monde</strong></p>\n<p><a href="${UP}/photo.jpg"><img src="${UP}/photo-300x200.jpg" alt="Photo"></a></p>\n<p>Voir <a href="${SITE}/2020/06/deuxieme/">l'autre</a> et <a href="${SITE}/?p=11">encore</a></p>\n<p><img src="http://old.example.org/wp-content/uploads/2020/05/ancien.png" alt=""></p><p><img src="https://autre.example.net/x.png" alt="ailleurs"></p>`,
     comments: [{ id: 1, author: "Léa", body: "Super <b>article</b> !" }, { id: 2, author: "Max", body: "Merci Léa", parent: 1, date: "2020-05-14 09:00:00" }, { id: 3, author: "Spam", body: "acheter pas cher", ok: "0" }, { id: 4, author: "Ping", body: "pingback", type: "pingback" }, { id: 5, author: "Zoé", body: 'Voir <a href="https://zoe.example/page">mon site</a> !', gmt: "0000-00-00 00:00:00", local: "2020-05-15 10:00:00" }] }),
-  item({ id: 11, title: "Deuxième", name: "deuxieme", link: `${SITE}/2020/06/deuxieme/`, date: "2020-06-01 10:00:00", html: "<p>Texte du deuxième article, assez long pour servir de description automatique à l'article.</p>" }),
+  item({ id: 11, title: "Deuxième", name: "deuxieme", link: `${SITE}/2020/06/deuxieme/`, date: "2020-06-01 10:00:00", html: `<p>Texte du deuxième article, assez long pour servir de description automatique à l'article. <a href="${SITE}/wp-content/uploads/2020/06/guide.pdf">Le guide</a> et <a href="https://autre.example.net/x/doc.pdf">un autre</a>.</p>`,
+    cats: [["series", "Voyage en Islande", "voyage-islande"], ["language", "Français", "fr"], ["post_translations", "pll_abc", "pll_abc"], ["pa_couleur", "Rouge", "rouge"]],
+    meta: { _yoast_wpseo_metadesc: "%%title%% : la description écrite à la main dans Yoast, plus utile que l'extrait automatique.", rank_math_description: "Ignorée : Yoast passe avant." } }),
   item({ id: 12, title: "Brouillon secret", name: "brouillon", status: "draft", html: "<p>pas encore</p>" }),
   item({ id: 13, title: "Programmé", name: "programme", status: "future", date: "2099-01-02 08:15:00", html: "<p>demain</p>" }),
   item({ id: 14, title: "À la corbeille", name: "corbeille", status: "trash", html: "<p>x</p>" }),
@@ -61,7 +63,10 @@ test("XML : CDATA, entités, commentaires, balises auto-fermantes ; refus des en
 test("WXR : articles, pages, brouillons, corbeille, étiquettes, catégories, vignette, commentaires, adresses percent-encodées", () => {
   const w = parseWxr(FIXTURE);
   assert.equal(w.site.title, "Mon vieux blog"); assert.equal(w.site.link, SITE);
-  assert.equal(w.posts.length, 10); assert.equal(w.pages.length, 1); assert.equal(w.skipped.trash, 1); assert.equal(w.other.nav_menu_item, undefined); assert.equal(w.menus.get("Principal").length, 7);
+  assert.equal(w.posts.length, 10); assert.equal(w.pages.length, 1); assert.equal(w.skipped.trash, 1); assert.equal(w.other.nav_menu_item, undefined);
+  const second = w.posts.find((x) => x.id === 11);
+  assert.equal(second.seo, "la description écrite à la main dans Yoast, plus utile que l'extrait automatique.", "variables Yoast retirées, Yoast avant Rank Math");
+  assert.deepEqual(second.tags, ["Voyage en Islande"], "taxonomie d'extension reprise ; langue, traductions et attributs de boutique ignorés"); assert.equal(w.menus.get("Principal").length, 7);
   const p = w.posts.find((x) => x.id === 10);
   assert.equal(p.title, "Premier & meilleur"); assert.equal(p.date, "2020-05-12"); assert.equal(p.time, "14:30"); assert.deepEqual(p.tags, ["Cuisine"]); assert.deepEqual(p.categories, ["Voyages"]);
   assert.equal(p.thumb, 20); assert.equal(w.attachments.get(20).url, `${UP}/photo.jpg`);
@@ -187,7 +192,9 @@ test("Import : adresses, images (originales, une seule fois), liens internes, co
   assert.match(post, /!\[Photo\]\(\/media\/photo-[0-9a-f]{6}\.webp\)/, "lien vers l'original supprimé, image locale");
   assert.match(post, /\[l'autre\]\(\/deuxieme\/\) et \[encore\]\(\/deuxieme\/\)/, "liens internes réécrits (permalien et ?p=ID)");
   assert.match(post, /!\[\]\(\/media\/ancien-[0-9a-f]{6}\.webp\)/);   // http:// remis en https://
-  assert.match(readFileSync(join(copy, "posts", "deuxieme.md"), "utf8"), /description: Texte du deuxième article/); assert.match(post, /!\[ailleurs\]\(https:\/\/autre\.example\.net\/x\.png\)/);
+  const deux = readFileSync(join(copy, "posts", "deuxieme.md"), "utf8");
+  assert.match(deux, /description: la description écrite à la main dans Yoast/, "description de l'extension SEO préférée à l'extrait automatique"); assert.match(deux, /tags: Voyage en Islande\n/, "taxonomie d'extension reprise en étiquette");
+  assert.deepEqual(first.report.files, [`${SITE}/wp-content/uploads/2020/06/guide.pdf`], "PDF de l'ancien site signalé, PDF d'un autre site ignoré"); assert.ok(first.report.warnings.some((w) => /1 fichier\(s\) lié\(s\)/.test(w)), "avertissement sur les fichiers restés sur l'ancien site"); assert.match(post, /!\[ailleurs\]\(https:\/\/autre\.example\.net\/x\.png\)/);
   assert.ok(!existsSync(join(copy, "posts", "secret.md")), "article protégé par mot de passe : jamais importé publiquement");
   assert.match(readFileSync(join(copy, "posts", "epingle.md"), "utf8"), /pinned: true/); assert.ok(/^title: T{200}$/m.test(readFileSync(join(copy, "posts", "long-titre.md"), "utf8")), "titre ramené à 200 caractères");
   assert.match(readFileSync(join(copy, "posts", "programme.md"), "utf8"), /date: 2099-01-02\ntime: 08:15/); assert.doesNotMatch(readFileSync(join(copy, "posts", "programme.md"), "utf8"), /draft/);

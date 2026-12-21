@@ -6,9 +6,9 @@
 
 1. Dans MD-CMS : **Extensions → Import WordPress → Activer**.
 2. Dans WordPress : **Outils → Exporter → Tout le contenu → Télécharger le fichier d'exportation** (un fichier `.xml`).
-3. Dans MD-CMS : **Outils → Migration WordPress** → choisir le fichier → **Analyser**. Rien n'est écrit à cette étape ; un résumé s'affiche (nombre d'articles, brouillons, commentaires, adresses déjà prises).
+3. Dans MD-CMS : **Outils → Migration WordPress**. L'encadré **Avant de commencer** vérifie l'état de votre blog (voir plus bas). Choisir le fichier → **Analyser**. Rien n'est écrit à cette étape ; un résumé s'affiche (nombre d'articles, brouillons, commentaires, adresses déjà prises).
 4. Cocher les options → **Lancer l'import**. Une barre d'avancement s'affiche ; vous pouvez fermer la page, l'import continue sur le serveur.
-5. Relire le compte rendu, puis les articles dans **Articles**.
+5. L'encadré **Et maintenant ?** liste ce qui vient d'être créé (avec un lien d'édition par élément), propose le rapport à télécharger et de désactiver le plugin.
 
 L'ancien site doit rester en ligne pendant l'import : les images sont téléchargées depuis lui.
 
@@ -20,7 +20,9 @@ L'ancien site doit rester en ligne pendant l'import : les images sont téléchar
 | Date et heure de publication | `date` et `time` (un article programmé reste programmé) |
 | Adresse (`post_name`) | Adresse (slug) ; accents retirés, doublons et mots réservés renommés (`…-2`) |
 | Étiquettes et catégories | Tags (la catégorie « Uncategorized / Non classé » est ignorée) |
-| Extrait | Description ; à défaut, début du premier paragraphe |
+| Taxonomies d'extensions (séries, sujets…) | Tags. Les taxonomies internes (menus, formats, langues et traductions Polylang/WPML, attributs de boutique) sont ignorées |
+| Description saisie dans une extension de référencement (Yoast SEO, Rank Math, All in One SEO, SEOPress, Genesis) | Description (la meilleure source ; les variables `%%title%%` sont retirées) |
+| Extrait | Description, à défaut de la précédente ; sinon début du premier paragraphe |
 | Image mise en avant | Image de couverture (copiée dans la médiathèque) |
 | Images du contenu | Copiées dans la médiathèque (WebP, métadonnées GPS/EXIF supprimées), liens vers les originaux supprimés, **miniatures `-300x200` remplacées par l'original** |
 | Galeries, légendes (`[gallery]`, `[caption]`, blocs Gutenberg) | Bloc `:::gallery`, image suivie de sa légende en italique |
@@ -41,6 +43,25 @@ Si l'export contient un menu (Apparence → Menus), l'écran d'import propose de
 - Les liens vers l'ancien site deviennent des adresses relatives ; les liens externes sont gardés ; les liens vides ou `#` et toute adresse que le menu de MD-CMS refuserait (`javascript:`…) sont écartés. Une catégorie ou une étiquette renvoie vers la page Tags.
 - Par défaut, le menu actuel n'est pas touché.
 
+## Avant de commencer (vérifications automatiques)
+
+En haut de la page de migration, l'encadré **Avant de commencer** affiche l'état réel de votre blog :
+
+- la **dernière sauvegarde réussie** (⚠ s'il n'y en a pas, ou si elle a plus d'une semaine), avec les liens vers **Sauvegardes** et vers l'export complet (**Transfert**) : faites-en une avant d'importer ;
+- la disponibilité de la **conversion d'images** (WebP) ;
+- l'**espace disque** libre (⚠ sous 500 Mo) ;
+- le nombre d'**articles et de pages déjà présents** (l'import s'y ajoute ; les adresses en double suivent la règle choisie à l'étape 3) ;
+- le rappel que l'ancien site doit rester en ligne.
+
+## Après l'import : « Et maintenant ? »
+
+Une fois l'import terminé, l'encadré **Et maintenant ?** propose : les 15 premiers éléments créés avec un lien d'édition chacun (les brouillons sont marqués), les liens vers **Articles**, **Pages**, **Menu du site** et le site public, le **rapport** à télécharger (`rapport-import-wordpress.json` : éléments créés et ignorés, avertissements, erreurs, options choisies, à conserver), et un bouton **Migration terminée : désactiver le plugin**. Le plugin se réactive à tout moment ; les contenus importés ne sont pas touchés.
+
+## Fichiers liés et sous-pages
+
+- **Fichiers (PDF, archives, audio, vidéo…)** liés depuis vos articles et hébergés sur l'ancien site : MD-CMS ne copie que les images. Ces liens sont **conservés tels quels** (ils fonctionnent tant que l'ancien site est en ligne) et un avertissement en donne le nombre et un exemple, la liste complète figure dans le rapport (`files`). Téléchargez-les avant de fermer l'ancien site.
+- **Sous-pages** : MD-CMS n'a pas de hiérarchie de pages. Un seul avertissement récapitulatif indique combien de pages étaient des sous-pages ; la structure se reprend dans le menu (**Reprendre un menu WordPress**).
+
 ## Conversion HTML → Markdown
 
 Gérés : blocs Gutenberg (image, galerie, citation, colonnes, boutons, fichier, liste, tableau, code, détails, embed…) comme contenu classique, **images en chargement différé** (`data-src`, `data-lazy-src`, `srcset`), images du CDN WordPress, fins de ligne Windows ; titres, paragraphes, gras, italique, barré, surligné, liens, images, listes (imbriquées), citations, code (langage détecté : `language-xxx`, `brush: xxx`), tableaux, séparateurs, vidéos YouTube/Vimeo (placées sur leur ligne, donc rendues en lien), marqueur « Lire la suite » (`<!--more-->`), contenu classique sans balises `<p>` (les lignes vides séparent les paragraphes).
@@ -51,7 +72,7 @@ Limites, dues au Markdown de MD-CMS (voir `docs/UTILISATION.md`) :
 - une liste ne contient que du texte en ligne ; un tableau aussi ;
 - les numéros de départ d'une liste (`start="3"`) ne sont pas conservés ;
 - un `*` isolé dans le texte devient `∗` (U+2217), sans quoi il serait pris pour de l'italique ;
-- les pages sont à plat : la page parente n'est pas conservée (un avertissement l'indique).
+- les pages sont à plat : la hiérarchie n'est pas conservée (un avertissement récapitulatif l'indique ; le menu repris la garde).
 
 **Supprimés, par sécurité ou parce qu'inutiles** : `script`, `style`, formulaires, `svg`, boutons, liens `javascript:` ou `data:`, pixels espions, émojis-images (remplacés par leur texte alternatif).
 

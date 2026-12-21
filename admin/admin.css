@@ -428,3 +428,5 @@ a.m-btn[aria-current] { box-shadow: inset 3px 0 0 var(--accent); }
 .shot.none { display: grid; place-items: center; font: 700 2rem var(--mono); color: var(--muted); }
 @media (max-width: 640px) { .theme { grid-template-columns: 1fr; } }
 .plugin .row, .theme .row { align-items: center; gap: .6rem; } .plugin .row .inl, .theme .row .inl { margin: 0; display: block; }
+
+#wp-pre-list .ok { color: var(--accent); } #wp-pre-list li { margin: .2rem 0; } #wp-next ul { margin: .4rem 0 .8rem; padding-left: 1.2rem; }

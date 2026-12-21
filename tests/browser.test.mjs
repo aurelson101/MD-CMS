@@ -36,6 +36,16 @@ const within = (promise, ms, what) => { let t; return Promise.race([promise, new
 let pubOrigin = "", publicSite = "", pub = null;                                                           // origine du mini serveur du site public (test d'accessibilité)
 const EXPECTED_404 = new Set(["/admin/migration", "/favicon.svg", "/favicon.ico"]);   // plugin désactivé : fermé volontairement ; les favicons sont servis par nginx (dist), pas par le serveur d'administration
 
+// Export WordPress minimal (2 articles dont un brouillon, 1 page, un menu) pour le parcours de migration par l'interface
+const cd = (x) => `<![CDATA[${x}]]>`;
+const wpItem = (o) => `<item><title>${cd(o.title)}</title><link>https://old.example.org/${o.name}/</link><dc:creator>${cd("admin")}</dc:creator><content:encoded>${cd(o.html || "")}</content:encoded><excerpt:encoded>${cd("")}</excerpt:encoded><wp:post_id>${o.id}</wp:post_id><wp:post_date>${o.date || "2024-03-10 09:00:00"}</wp:post_date><wp:post_name>${cd(o.name || "")}</wp:post_name><wp:status>${cd(o.status || "publish")}</wp:status><wp:post_password>${cd("")}</wp:post_password><wp:is_sticky>0</wp:is_sticky><wp:post_type>${cd(o.type || "post")}</wp:post_type><wp:post_parent>0</wp:post_parent><wp:menu_order>${o.order || 0}</wp:menu_order><wp:comment_status>${cd("open")}</wp:comment_status>${(o.cats || []).map(([d, n, nice]) => `<category domain="${d}" nicename="${nice}">${cd(n)}</category>`).join("")}${Object.entries(o.meta || {}).map(([k, v]) => `<wp:postmeta><wp:meta_key>${cd(k)}</wp:meta_key><wp:meta_value>${cd(v)}</wp:meta_value></wp:postmeta>`).join("")}</item>`;
+const WP_EXPORT = `<?xml version="1.0" encoding="UTF-8" ?><rss version="2.0" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:wp="http://wordpress.org/export/1.2/"><channel><title>Ancien blog</title><link>https://old.example.org</link><language>fr-FR</language><wp:wxr_version>1.2</wp:wxr_version>
+${wpItem({ id: 201, title: "Voyage à Lisbonne", name: "voyage-lisbonne", html: '<p>Un long récit de voyage à Lisbonne, avec des tramways jaunes et des pasteis de nata à chaque coin de rue.</p><p><a href="https://old.example.org/wp-content/uploads/2024/01/carte.pdf">La carte en PDF</a></p>', cats: [["post_tag", "Portugal", "portugal"], ["series", "Villes d'Europe", "villes"]], meta: { _yoast_wpseo_metadesc: "Mon voyage à Lisbonne en trois jours : quartiers, tramways et bonnes adresses à ne pas manquer." } })}
+${wpItem({ id: 202, title: "Brouillon en cours", name: "brouillon-en-cours", status: "draft", html: "<p>Pas encore prêt à être publié, mais déjà écrit.</p>" })}
+${wpItem({ id: 203, title: "Contactez-moi", name: "contactez-moi", type: "page", html: "<p>Écrivez-moi par e-mail pour toute question sur le blog.</p>" })}
+${[[301, 1, "post_type", 203, ""], [302, 2, "custom", 0, "https://old.example.org/blog/"]].map(([id, order, type, obj, url]) => `<item><title>${cd(type === "custom" ? "Blog" : "")}</title><wp:post_id>${id}</wp:post_id><wp:post_type>${cd("nav_menu_item")}</wp:post_type><wp:status>${cd("publish")}</wp:status><wp:menu_order>${order}</wp:menu_order><category domain="nav_menu" nicename="principal">${cd("Principal")}</category>${Object.entries({ _menu_item_type: type, _menu_item_menu_item_parent: 0, _menu_item_object_id: obj, _menu_item_url: url }).map(([k, v]) => `<wp:postmeta><wp:meta_key>${cd(k)}</wp:meta_key><wp:meta_value>${cd(v)}</wp:meta_value></wp:postmeta>`).join("")}</item>`).join("")}
+</channel></rss>`;
+
 const T = (name, fn) => test(name, { timeout: 180_000 }, fn);
 
 describe("Navigateur : administration", { skip }, () => {
@@ -76,6 +86,17 @@ describe("Navigateur : administration", { skip }, () => {
     const code = () => { const k = A.b32decode(secret), buf = Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000))); const h = createHmac("sha1", k).update(buf).digest(), o = h[19] & 15; return String((((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1_000_000).padStart(6, "0"); };
     // Le site public est servi par nginx en production : un mini serveur statique sur le dossier généré le remplace ici
     pub = createHttpServer((req, res) => {
+      if (req.url.startsWith("/api/") || req.url.startsWith("/admin/assets/")) {   // comme nginx : /api/ et les fichiers des pages de réponse (/admin/assets/) sont transmis au serveur Node (origine et adresse du lecteur renseignées)
+        const chunks = []; req.on("data", (c) => chunks.push(c));
+        req.on("end", async () => {
+          try {
+            const r = await fetch(site + req.url, { method: req.method, redirect: "manual", headers: { "content-type": req.headers["content-type"] || "text/plain", origin: site, referer: site + "/", "user-agent": req.headers["user-agent"] || "", "x-real-ip": "10.9.9.9" }, body: ["GET", "HEAD"].includes(req.method) ? undefined : Buffer.concat(chunks) });
+            const h = { "content-type": r.headers.get("content-type") || "text/plain" }; if (r.headers.get("location")) h.location = r.headers.get("location");
+            res.writeHead(r.status, h); res.end(Buffer.from(await r.arrayBuffer()));
+          } catch { res.writeHead(502); res.end("passerelle"); }
+        });
+        return;
+      }
       let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.includes("..")) { res.writeHead(400); return res.end(); }
       let f = join(copy, "dist", p); try { if (statSync(f).isDirectory()) f = join(f, "index.html"); res.writeHead(200, { "content-type": MIME[extname(f)] || "application/octet-stream" }); res.end(readFileSync(f)); } catch { res.writeHead(404); res.end("introuvable"); }
     });
@@ -226,6 +247,42 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close();
   });
 
+  T("lecteur : un robot (champ piège) est ignoré, un commentaire reste en attente, la modération l'approuve et il s'affiche (texte échappé) ; réaction à l'article", async () => {
+    const slug = "article-piege", url = publicSite + `/${slug}/`, pg = await ctx.newPage(); watch(pg); const { page: adm } = await open("/admin/comments");
+    const count = async () => (await db.get("SELECT COUNT(*) n FROM comments WHERE slug = ?", slug)).n;
+    const send = async (fields, trap = "") => {
+      await pg.goto(url + "#cform"); await pg.fill('#cform input[name="name"]', fields.name); await pg.fill('#cform input[name="email"]', fields.email); await pg.fill('#cform textarea[name="body"]', fields.body);
+      if (trap) await pg.evaluate((v) => { document.querySelector('#cform input[name="website"]').value = v; }, trap);        // champ invisible : seuls les robots le remplissent
+      await Promise.all([pg.waitForURL((u) => u.pathname.startsWith("/api/comments")), pg.click('#cform button[type="submit"]')]); return pg.innerText("body");
+    };
+    try {
+      const before = await count();
+      await send({ name: "Robot", email: "robot@example.com", body: "Achetez maintenant, offre unique" }, "http://spam.example");
+      assert.equal(await count(), before, "le robot (champ piège rempli) n'a rien créé");
+      const msg = await send({ name: "Lectrice Test", email: "lectrice@example.com", body: "Super article, merci ! <b>gras</b> <img src=x onerror=window.__pwned=1>" });
+      assert.match(msg, /modération|reçu|Merci/i, "accusé de réception");
+      assert.equal(await count(), before + 1); assert.equal((await db.get("SELECT status FROM comments WHERE name = 'Lectrice Test'")).status, "pending", "en attente de modération");
+      assert.doesNotMatch(readFileSync(join(copy, "dist", slug, "index.html"), "utf8"), /Lectrice Test/, "pas publié avant modération");
+      // modération : l'administratrice approuve depuis l'interface ; le site est régénéré
+      await adm.goto(site + "/admin/comments"); const card = adm.locator("article.cm", { hasText: "Lectrice Test" });
+      assert.ok(await card.count(), "le commentaire apparaît dans la modération"); assert.match(await card.innerText(), /<img src=x onerror/, "affiché comme texte dans l'administration");
+      await card.locator('input[name="ids"]').check(); await adm.getByRole("button", { name: "Approuver la sélection" }).click(); await adm.waitForURL(/\/admin\/comments/);
+      assert.equal((await db.get("SELECT status FROM comments WHERE name = 'Lectrice Test'")).status, "approved");
+      for (let i = 0; i < 100 && !/Lectrice Test/.test(readFileSync(join(copy, "dist", slug, "index.html"), "utf8")); i++) await new Promise((r) => setTimeout(r, 300));
+      await pg.goto(url); const zone = pg.locator("#comments");
+      assert.match(await zone.innerText(), /Lectrice Test[\s\S]*Super article, merci/, "commentaire publié");
+      assert.equal(await zone.locator("img").count(), 0, "le HTML du commentaire est du texte, pas du code"); assert.match(await zone.innerHTML(), /&lt;img src=x onerror=window\.__pwned=1&gt;/);
+      assert.equal(await pg.evaluate(() => window.__pwned), undefined, "aucun script du commentaire ne s'est exécuté");
+      assert.doesNotMatch(await zone.innerText(), /lectrice@example\.com/, "l'adresse e-mail n'est jamais publiée");
+      // réaction : un clic enregistre, un second clic retire (un vote par visiteur et par emoji)
+      const first = pg.locator(".reactions button[data-e]").first();
+      await first.click(); await pg.waitForFunction(() => document.querySelector(".reactions button[data-e]").getAttribute("aria-pressed") === "true");
+      assert.equal((await first.locator(".n").innerText()).trim(), "1", "compteur à 1");
+      await first.click(); await pg.waitForFunction(() => document.querySelector(".reactions button[data-e]").getAttribute("aria-pressed") === "false");
+      assert.equal((await first.locator(".n").innerText()).trim(), "", "réaction retirée");
+    } finally { await pg.close(); await adm.close(); }
+  });
+
   // ---- Contrôles du site public, rejouables pour chaque thème (Classic, puis chaque thème livré) ----
   const ALL_PUBLIC = ["/", "/mon-premier-article-de-test/", "/archives/", "/tags/", "/tags/navigateur/", "/article-piege/", "/tags/mobile/", "/a-propos/", "/recherche/", "/404.html"];
   const livePublic = () => ALL_PUBLIC.filter((h) => existsSync(join(copy, "dist", h.endsWith("/") ? h + "index.html" : h)));   // l'article existe si le test d'éditeur a tourné
@@ -372,6 +429,43 @@ describe("Navigateur : administration", { skip }, () => {
       await page.waitForFunction(() => /Classic[\s\S]{0,300}Actif/.test(document.querySelector(".themes")?.innerText || ""), null, { timeout: 90000 });
       await page.close();
     }
+  });
+
+  T("migration WordPress par l'interface : vérifications préalables, envoi, analyse, import, « Et maintenant ? », rapport téléchargeable, plugin désactivé ensuite", async () => {
+    const { page } = await open("/admin/extensions");
+    try {
+      await page.locator(".plugin", { hasText: "Import WordPress" }).getByRole("button", { name: "Activer" }).click(); await page.waitForSelector('#side a[href="/admin/migration"]', { state: "attached" });
+      await page.goto(site + "/admin/migration");
+      // Avant de commencer : l'état réel du blog est affiché (aucune sauvegarde sur une installation neuve)
+      await page.waitForFunction(() => document.querySelectorAll("#wp-pre-list li").length >= 5, null, { timeout: 15000 });
+      const pre = await page.innerText("#wp-pre-list"); assert.match(pre, /Aucune sauvegarde réussie/); assert.match(pre, /article\(s\) et \d+ page\(s\) existent déjà/); assert.match(pre, /ancien site WordPress doit rester en ligne/);
+      assert.ok(await page.locator('#wp-pre-list a[href="/admin/backup"]').count(), "lien vers les sauvegardes");
+      // Envoi et analyse
+      await page.setInputFiles("#wp-file", { name: "export.xml", mimeType: "text/xml", buffer: Buffer.from(WP_EXPORT) }); await page.click("#wp-analyse");
+      await page.waitForFunction(() => /2 article\(s\)/.test(document.getElementById("wp-analysis").innerText), null, { timeout: 15000 }); assert.match(await page.innerText("#wp-analysis"), /2 article\(s\)/); assert.match(await page.innerText("#wp-analysis"), /1 page\(s\)/);
+      assert.ok(await page.locator("#wp-menu option", { hasText: "Principal" }).count(), "le menu de l'export est proposé");
+      // Import : images décochées (aucun accès réseau dans le test), brouillons inclus, menu repris
+      await page.uncheck('#wp-run input[name="images"]'); await page.check('#wp-run input[name="drafts"]'); await page.selectOption("#wp-menu", "Principal"); await page.click("#wp-go");
+      await page.waitForSelector("#wp-next:not([hidden])", { timeout: 60000 });
+      const next = await page.innerText("#wp-next"); assert.match(next, /3 élément\(s\) à relire/); assert.match(next, /Voyage à Lisbonne/); assert.match(next, /Brouillon en cours[\s\S]{0,20}brouillon/); assert.match(next, /1 fichier\(s\) lié\(s\)/, "PDF resté sur l'ancien site signalé");
+      assert.ok(await page.locator('#wp-next a[href="/admin/posts/voyage-lisbonne"]').count(), "lien d'édition de l'article importé");
+      assert.match(await page.innerText("#wp-report"), /Menu « Principal » repris/);
+      // Rapport téléchargeable
+      const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Télécharger le rapport" }).click()]);
+      const report = JSON.parse(readFileSync(await dl.path(), "utf8")); assert.equal(report.state, "done"); assert.equal(report.report.created.length, 3); assert.equal(report.site.title, "Ancien blog");
+      // Contenu réellement écrit et publié
+      const md = readFileSync(join(copy, "posts", "voyage-lisbonne.md"), "utf8");
+      assert.match(md, /description: Mon voyage à Lisbonne en trois jours/, "description SEO (Yoast) reprise"); assert.match(md, /tags: Portugal, Villes d'Europe/, "taxonomie d'extension reprise"); assert.match(readFileSync(join(copy, "posts", "brouillon-en-cours.md"), "utf8"), /draft: true/);
+      assert.deepEqual(JSON.parse(readFileSync(join(copy, "config", "menu.json"), "utf8")).map((m) => m.label), ["Contactez-moi", "Blog"], "menu WordPress repris"); assert.ok(existsSync(join(copy, "config", "menu.avant-wordpress.json")), "ancien menu conservé");
+      for (let i = 0; i < 100 && !existsSync(join(copy, "dist", "voyage-lisbonne", "index.html")); i++) await new Promise((r) => setTimeout(r, 300));
+      assert.match(readFileSync(join(copy, "dist", "voyage-lisbonne", "index.html"), "utf8"), /<meta name="description" content="Mon voyage à Lisbonne en trois jours/, "site republié avec la description SEO"); assert.ok(!existsSync(join(copy, "dist", "brouillon-en-cours", "index.html")), "le brouillon n'est pas publié");
+      // Un des liens « Et maintenant ? » ouvre bien l'éditeur
+      await page.locator('#wp-next a[href="/admin/posts/voyage-lisbonne"]').click(); await page.waitForURL(/\/admin\/posts\/voyage-lisbonne/); assert.equal(await page.inputValue("#title"), "Voyage à Lisbonne");
+      // Migration terminée : désactiver le plugin
+      await page.goto(site + "/admin/migration"); await page.waitForSelector("#wp-next:not([hidden])");
+      await page.getByRole("button", { name: /désactiver le plugin/ }).click(); await page.waitForURL(/\/admin\/extensions/);
+      assert.match(await page.locator(".plugin", { hasText: "Import WordPress" }).locator(".pill").innerText(), /Inactif/); assert.equal(await page.locator('#side a[href="/admin/migration"]').count(), 0);
+    } finally { await page.close(); }
   });
 
   T("mobile (390 px) : aucune rubrique du menu ne déborde de l'écran", async () => {
