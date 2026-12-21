@@ -227,7 +227,7 @@ Par défaut seul SQLite est testé. Avec `TEST_PG_URL` et `TEST_MYSQL_URL` (base
 
 ```
 build.mjs            générateur du site
-lib/                 Markdown, coloration, diagrammes, contenu, configuration
+lib/                 Markdown, coloration, diagrammes, contenu, configuration, lecture d'un export WordPress
 server/              serveur d'administration et API
 affiliate/           moteur d'affiliation Amazon (analyse, encarts, Creators API, IA facultative)
 waf/                 WAF nginx piloté depuis l'administration
@@ -237,10 +237,12 @@ tests/               tests automatiques (npm test)
   dbdump.mjs         sauvegarde et vérification de la base (VACUUM INTO, pg_dump, mysqldump)
   coalesce.mjs       regroupe les demandes de génération du site
   static.mjs         service du site par Node (essai local uniquement)
-  views.mjs          pages HTML de l'admin
+  views.mjs          pages HTML de l'admin (gabarit : barre latérale + barre d'outils)
+  menu.mjs           registre déclaratif du menu de l'admin (rubriques, icônes, droits, entrées d'extensions)
   auth.mjs           mots de passe, TOTP, chiffrement
   webauthn.mjs       passkeys (CBOR, vérification des signatures)
   zip.mjs            export / import ZIP
+  wpimport.mjs       migration WordPress (administrateur) : import en tâche de fond, images, commentaires, redirections
   mailtpl.mjs        modèles d'e-mails
 admin/               JavaScript et CSS de l'administration
 static/              JavaScript, CSS et icônes du site public

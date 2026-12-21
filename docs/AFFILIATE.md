@@ -1,6 +1,6 @@
 # AurelSon Affiliate Engine
 
-Moteur d'affiliation Amazon Partenaires France intégré au blog. Désactivé tant que vous ne l'avez pas activé dans **Admin → Suivi → Monétisation**.
+Moteur d'affiliation Amazon Partenaires France intégré au blog. Désactivé tant que vous ne l'avez pas activé dans **Admin → Réglages → Monétisation**.
 
 ## Principe
 - `build.mjs` appelle `affiliate/render.mjs` : analyse locale des articles (hash du contenu, réanalyse seulement si modifié), puis encarts insérés **dans le HTML généré**. Les fichiers Markdown ne sont jamais modifiés.

@@ -1,6 +1,6 @@
 # Langues, traduction automatique et sécurité de l'administration
 
-## Langues (Administration → Site → Langues)
+## Langues (Administration → Réglages → Langues)
 - **Langue du site** : français (défaut) ou anglais. Elle règle `<html lang>`, `og:locale`, les flux, le JSON-LD, `x-default` et l'interface publique (phrases du gabarit traduites au build, page par page, par `lib/i18n.mjs`). Les articles restent à la racine (`/mon-article/`).
 - **Langues de traduction** : 28 langues proposées + langues ajoutées à la main (code `pt-br`, noms, locale, sens d'écriture). Chaque traduction publiée vit à `/<langue>/<article>/` avec **son propre canonical**, des liens **hreflang réciproques** vers toutes les versions + `x-default`, un `<link rel=alternate>` dans le sitemap (`xhtml:link`), une page d'accueil de langue (`/<langue>/`), un sélecteur de langue et un pied de page de langues. Une traduction en brouillon n'est jamais publiée.
 - **Fichiers** : `posts/<slug>.<langue>.md` (frontmatter `draft: true` pour un brouillon), `config/languages.json`, `config/ui/<langue>.json` (interface), `data/translations.json` (état).
@@ -8,7 +8,7 @@
 - **Interface dans une autre langue** : « Traduire automatiquement » remplit le dictionnaire (une requête par 40 phrases), modifiable à la main.
 - Limites connues : les menus et widgets saisis par vous (libellés de menu, titres de widgets) ne sont pas traduits ; les flux RSS restent dans la langue du site ; l'interface d'administration reste en français.
 
-## Sécurité (Administration → Suivi → Sécurité)
+## Sécurité (Administration → Sécurité → Accès et sécurité)
 - **Adresse de l'administration personnalisée** : `/gestion-xxxx/` au lieu de `/admin/`. L'application ramène l'adresse à `/admin` à l'entrée et réécrit `/admin` dans ses réponses (pages, scripts, redirections, e-mails) ; nginx reçoit un snippet généré (`data/security/admin-server.conf`) validé et appliqué par l'assistant root `blog-admin-apply` (grammaire fermée, `nginx -t`, restauration). Mêmes limitations de débit sur les pages de connexion, mêmes limites d'envoi.
   - **Procédure sûre** : *préparer* (la nouvelle adresse est servie en plus de `/admin`) → *tester dans un autre onglet* (test automatique inclus) → *activer* (case de confirmation) : seulement alors `/admin` répond « introuvable ». Retour arrière en un clic.
   - **Secours** : `sudo blog-admin-apply off` (rétablit `/admin` et retire la restriction d'IP) ou, sans root, `node scripts/reset-admin-path.mjs`.

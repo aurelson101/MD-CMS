@@ -1,11 +1,12 @@
 import { esc } from "../lib/markdown.mjs";
 import { SPEC, FIELDS, VARS } from "./mailtpl.mjs";
 import { nonce } from "./ctx.mjs";
+import { menuModel, ICONS } from "./menu.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 // Scripts et feuille de style de l'admin versionnés par leur contenu : cache d'un an, sans risque de version périmée
-const ASSET_DIRS = { "admin.css": "../admin/", "admin.js": "../admin/", "themetoggle.js": "../static/" };
+const ASSET_DIRS = { "admin.css": "../admin/", "admin.js": "../admin/", "sideinit.js": "../admin/", "themetoggle.js": "../static/" };
 const assetUrl = (n) => { let v = "0"; try { v = createHash("md5").update(readFileSync(new URL(ASSET_DIRS[n] + n, import.meta.url))).digest("hex").slice(0, 8); } catch { /* sans version */ } return `/admin/assets/${n}?v=${v}`; };
 const ASSET_URL = Object.fromEntries(Object.keys(ASSET_DIRS).map((n) => [n, assetUrl(n)]));
 
@@ -69,24 +70,17 @@ export const ROLE_AREAS = {
 };
 export const canArea = (user, area) => user?.role === "admin" || Boolean(ROLE_AREAS[user?.role]?.has(area));
 
-const NAV_GROUPS = [
-  ["dashboard", "Accueil"],
-  { g: "Contenu", items: [["posts", "Articles"], ["pages", "Pages"], ["media", "Médias"], ["albums", "Albums"]] },
-  { g: "Échanges", items: [["comments", "Commentaires"], ["feedback", "Avis"], ["newsletter", "Newsletter"], ["emails", "E-mails"]], badge: "pending" },
-  { g: "Site", items: [["widgets", "Widgets"], ["menu", "Menu"], ["settings", "Réglages"], ["langues", "Langues"], ["quality", "Qualité"]] },
-  { g: "Suivi", items: [["securite", "Sécurité"], ["waf", "WAF"], ["cache", "Cache et CDN"], ["sauvegardes", "Sauvegardes"], ["monetisation", "Monétisation"], ["stats", "Statistiques"], ["system", "Système"], ["audit", "Journal"], ["users", "Utilisateurs"], ["transfer", "Export / import"]] },
-  ["profile", "Profil"],
-];
-export const NAV_ITEMS = NAV_GROUPS.flatMap((x) => (Array.isArray(x) ? [x] : x.items));
-const navHtml = (active, pending, user) => NAV_GROUPS.map((g) => {
-  const x = Array.isArray(g) ? g : { ...g, items: g.items.filter(([k]) => canArea(user, k)) };
-  if (Array.isArray(x)) return canArea(user, x[0]) ? `<a href="/admin/${x[0]}"${active === x[0] ? ' aria-current="page"' : ""}>${x[1]}</a>` : "";
-  if (!x.items.length) return "";
-  const cur = x.items.some(([k]) => k === active);
-  return `<div class="grp${cur ? " cur" : ""}"><button type="button" class="grp-btn" aria-expanded="false" aria-haspopup="true">${x.g}${x.badge === "pending" && pending ? ` <b class="badge">${pending}</b>` : ""}<span class="caret" aria-hidden="true">▾</span></button><div class="sub" role="group" aria-label="${x.g}">${x.items.map(([k, l]) => `<a href="/admin/${k}"${active === k ? ' aria-current="page"' : ""}>${l}${k === "comments" && pending ? ` <b class="badge">${pending}</b>` : ""}</a>`).join("")}</div></div>`;
-}).join("");
+// Menu : le modèle vient de server/menu.mjs (registre déclaratif, filtré par rôle) ; ici seulement le rendu.
+const icon = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${ICONS[n] || ICONS.puzzle}"/></svg>`;
+const badge = (n) => (n ? ` <b class="badge" aria-label="${n} en attente">${n}</b>` : "");
+export const navItems = () => menuModel({ active: "", can: () => true }).flatMap((g) => (g.items ? g.items.map((i) => [i.area, i.label]) : [[g.area, g.label]]));
+const navHtml = (model) => `<ul class="menu">${model.map((g) => (g.items
+  ? `<li><details class="m-grp${g.cur ? " cur" : ""}"${g.open ? " open" : ""}><summary class="m-btn" title="${esc(g.label)}">${icon(g.icon)}<span class="lbl">${esc(g.label)}</span>${badge(g.badge)}<span class="chev" aria-hidden="true"></span></summary>
+<ul class="sub">${g.items.map((i) => `<li><a href="${esc(i.href)}"${i.current ? ' aria-current="page"' : ""}>${esc(i.label)}${badge(i.badge)}</a></li>`).join("")}</ul></details></li>`
+  : `<li><a class="m-btn${g.cur ? " cur" : ""}" href="${esc(g.href)}" title="${esc(g.label)}"${g.current ? ' aria-current="page"' : ""}>${icon(g.icon)}<span class="lbl">${esc(g.label)}</span></a></li>`)).join("")}</ul>`;
+const crumb = (model) => { for (const g of model) { if (g.items) { const i = g.items.find((x) => x.current); if (i) return `<span>${esc(g.label)}</span> <span aria-hidden="true">›</span> <strong>${esc(i.label)}</strong>`; } else if (g.current) return `<strong>${esc(g.label)}</strong>`; } return ""; };
 
-export const layout = (title, body, { user, csrf, active, pending = 0, msg, err } = {}) => `<!doctype html>
+export const layout = (title, body, { user, csrf, active, pending = 0, msg, err } = {}) => { const model = user ? menuModel({ active, pending, can: (a) => canArea(user, a) }) : []; return `<!doctype html>
 <html lang="fr"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="dark light">
@@ -94,21 +88,25 @@ export const layout = (title, body, { user, csrf, active, pending = 0, msg, err 
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="stylesheet" href="${ASSET_URL["admin.css"]}">
 <script nonce="${nonce()}" src="${ASSET_URL["themetoggle.js"]}"></script>
+${user ? `<script nonce="${nonce()}" src="${ASSET_URL["sideinit.js"]}"></script>` : ""}
 </head><body${csrf ? ` data-csrf="${esc(csrf)}"` : ""}>
-${user ? `<header class="top"><a class="brand" href="/admin"><span class="prompt">&gt;_</span> admin</a>
-<input type="checkbox" id="nt" class="nt" aria-label="Menu"><label for="nt" class="burger">Menu</label>
-<nav><div class="links">${navHtml(active, pending, user)}</div>
-<div class="acts"><button type="button" class="btn ghost sm" id="cmdk-open" aria-label="Rechercher dans l'administration (Ctrl+K)">Rechercher <kbd>Ctrl K</kbd></button><a href="/" target="_blank" rel="noopener">Voir le site ↗</a>${canArea(user, "publish") ? `<form method="post" action="/admin/publish" class="inl"><input type="hidden" name="_csrf" value="${esc(csrf)}"><button class="btn pub" title="Régénère tout le site">Republier</button></form>` : ""}
-<form method="post" action="/admin/logout" class="inl"><input type="hidden" name="_csrf" value="${esc(csrf)}"><button class="btn ghost">Quitter</button></form></div>
-</nav></header>` : ""}
+${user ? `<div class="shell"><aside class="side" id="side" aria-label="Menu de l'administration">
+<div class="side-head"><a class="brand" href="/admin" title="Accueil de l'administration"><span class="prompt">&gt;_</span><span class="lbl"> admin</span></a>
+<button type="button" class="side-collapse" id="side-collapse" aria-pressed="false" aria-label="Réduire le menu" title="Réduire le menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg></button></div>
+<nav aria-label="Menu principal">${navHtml(model)}</nav><div class="side-foot"><a href="/" target="_blank" rel="noopener">Voir le site ↗</a></div></aside>
+<div class="col"><header class="topbar"><button type="button" class="menu-toggle" id="side-open" aria-controls="side" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Menu</span></button>
+<p class="crumb">${crumb(model)}</p>
+<div class="acts"><button type="button" class="btn ghost sm" id="cmdk-open" aria-label="Rechercher dans l'administration (Ctrl+K)">Rechercher <kbd>Ctrl K</kbd></button><a href="/" target="_blank" rel="noopener">Voir le site ↗</a>${canArea(user, "publish") ? `<form method="post" action="/admin/publish" class="inl"><input type="hidden" name="_csrf" value="${esc(csrf)}"><button class="btn pub sm" title="Régénère tout le site">Republier</button></form>` : ""}
+<form method="post" action="/admin/logout" class="inl"><input type="hidden" name="_csrf" value="${esc(csrf)}"><button class="btn ghost sm">Quitter</button></form></div></header>` : ""}
 <main class="${user ? "app" : "narrow"}">
 ${msg ? `<p class="flash ok" role="status">${esc(MESSAGES[msg] || "")}</p>` : ""}
 ${err ? `<p class="flash err" role="alert">${esc(err)}</p>` : ""}
 ${body}
 </main>
+${user ? `</div></div><div class="scrim" id="scrim" hidden></div>` : ""}
 ${user ? `<dialog id="cmdk" aria-label="Recherche globale"><input type="search" id="cmdk-q" placeholder="Rechercher un article, une image, un commentaire, un abonné…" autocomplete="off" maxlength="60" aria-label="Rechercher"><div id="cmdk-res" role="listbox" aria-label="Résultats"></div><p class="muted cmdk-hint">Entrée pour ouvrir · Échap pour fermer · Ctrl+K pour rouvrir</p></dialog>` : ""}
 <script nonce="${nonce()}" src="${ASSET_URL["admin.js"]}" defer></script>
-</body></html>`;
+</body></html>`; };
 
 export const field = (label, input, hint = "") => `<label class="f"><span>${label}</span>${input}${hint ? `<small class="muted">${hint}</small>` : ""}</label>`;
 export const csrfField = (csrf) => `<input type="hidden" name="_csrf" value="${esc(csrf)}">`;
@@ -835,3 +833,16 @@ ${links?.soft?.length ? `<details><summary>${links.soft.length} lien${links.soft
 ${issues.length ? "" : '<p class="flash ok">Aucun problème détecté.</p>'}
 ${block("Erreurs à corriger", "warn", by("error"))}${block("Avertissements (accessibilité, qualité)", "sched", by("warn"))}${block("Suggestions", "ok", by("info"))}`, ctx);
 };
+
+// Rubriques préparées pour les extensions et les thèmes : l'emplacement dans le menu et les pages existent, le chargement de contenu tiers pas encore.
+const MODULES = [["monetisation", "Monétisation", "Moteur d'affiliation (désactivé par défaut)"], ["waf", "Pare-feu (WAF)", "Règles nginx, détection et blocage"], ["cache", "Cache et CDN", "En-têtes, purge, Cloudflare / Bunny / Fastly"],
+  ["sauvegardes", "Sauvegardes", "Jeux locaux, destinations distantes chiffrées"], ["langues", "Langues", "Traductions et interface multilingue"], ["migration", "Migration WordPress", "Import d'un export WordPress"]];
+export const extensionsPage = (ctx) => layout("Extensions", `<div class="bar"><h1>Extensions</h1></div>
+<div class="card"><h2>Aucune extension installée</h2><p class="muted">Les extensions ajouteront des fonctions à MD-CMS (rubriques d'administration, blocs, intégrations) sans toucher au cœur du logiciel. Cette rubrique listera celles qui sont installées, pour les activer, les désactiver ou les supprimer. <strong>Le chargement d'extensions n'est pas encore disponible.</strong></p></div>
+<div class="card"><h2>Modules intégrés</h2><p class="muted">Ces fonctions sont déjà des modules séparés du cœur ; elles préfigurent ce que sera une extension.</p>
+<ul class="stack">${MODULES.map(([a, l, d]) => `<li><a href="/admin/${a}">${esc(l)}</a> <span class="muted">— ${esc(d)}</span></li>`).join("")}</ul></div>
+<div class="card"><h2>Pour les développeurs</h2><p class="muted">Le menu de l'administration est un registre (<code>server/menu.mjs</code>) : une extension y ajoute sa rubrique avec <code>registerMenuItem()</code>. Les entrées sont validées (libellé, adresse limitée à <code>/admin/</code>, icône) et réservées à l'administrateur tant que leur rubrique n'est pas déclarée dans les droits d'un autre rôle.</p></div>`, { ...ctx, active: "extensions" });
+
+export const themesPage = (ctx) => layout("Thèmes", `<div class="bar"><h1>Thèmes</h1></div>
+<div class="card"><h2>Thème actif : thème par défaut</h2><p class="muted">Clair ou sombre selon l'appareil du lecteur, typographie et mise en page de MD-CMS. Les couleurs, le logo et l'en-tête se règlent dans <a href="/admin/settings">Réglages</a>, la colonne latérale du site dans <a href="/admin/widgets">Widgets</a> et la navigation dans <a href="/admin/menu">Menus du site</a>.</p></div>
+<div class="card"><h2>Installer un thème</h2><p class="muted">L'installation de thèmes tiers n'est pas encore disponible. Cette rubrique permettra de les ajouter, de les activer et de les supprimer.</p></div>`, { ...ctx, active: "themes" });

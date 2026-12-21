@@ -18,6 +18,7 @@
 - Médiathèque : conversion WebP/AVIF, déclinaisons responsives, détection des doublons, import d'images par URL (protégé contre le SSRF).
 - Page **Qualité** : titres, textes alternatifs, liens internes cassés, avec correction en un clic.
 - Traduction anglaise assistée (Mistral, facultatif), relue avant publication.
+- **Migration WordPress** : import d'un export (articles, pages, images, commentaires, anciennes adresses redirigées) depuis l'administration, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md)).
 
 **Lecteurs**
 - Thème clair/sombre, recherche locale tolérante aux fautes, mode hors ligne (service worker).
@@ -88,6 +89,7 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 | [Base de données](docs/BASE-DE-DONNEES.md) | SQLite, PostgreSQL ou MySQL : choix, migration, sauvegardes, tests |
 | [Configuration](docs/CONFIGURATION.md) | Variables `.env`, réglages de l'administration, e-mails |
 | [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
+| [Migration WordPress](docs/MIGRATION-WORDPRESS.md) | Importer un blog WordPress : articles, images, commentaires, anciennes adresses |
 | [Architecture](docs/ARCHITECTURE.md) | Fonctionnement interne, données, flux de publication |
 | [WAF](docs/WAF.md) | Pare-feu applicatif nginx |
 | [Cache et sauvegardes](docs/CACHE-BACKUP.md) | CDN, purge, sauvegardes et restauration |

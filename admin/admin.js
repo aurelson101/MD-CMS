@@ -711,16 +711,34 @@ for (const f of document.querySelectorAll("form.nl-send")) {
   if (when && btn) when.addEventListener("input", () => { btn.textContent = when.value ? btn.dataset.later : btn.dataset.now; });
 }
 
-// ---- Menu regroupé : ouverture au clic/toucher, fermeture au clic extérieur ou Échap ----
+// ---- Barre latérale : accordéon (un groupe ouvert), barre réduite mémorisée, tiroir sur mobile ----
 {
-  const groups = [...document.querySelectorAll(".top .grp")];
-  const closeAll = (except) => groups.forEach((g) => { if (g !== except) { g.classList.remove("open"); g.querySelector(".grp-btn").setAttribute("aria-expanded", "false"); } });
-  for (const g of groups) g.querySelector(".grp-btn").addEventListener("click", (e) => {
-    e.stopPropagation(); const open = !g.classList.contains("open"); closeAll(g);
-    g.classList.toggle("open", open); e.currentTarget.setAttribute("aria-expanded", String(open));
-  });
-  document.addEventListener("click", () => closeAll());
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); });
+  const side = document.getElementById("side");
+  if (side) {
+    const root = document.documentElement, btn = document.getElementById("side-collapse"), opener = document.getElementById("side-open"), scrim = document.getElementById("scrim");
+    const mobile = matchMedia("(max-width: 900px)");
+    const setCollapsed = (c) => {
+      root.classList.toggle("side-c", c); btn.setAttribute("aria-pressed", String(c));
+      btn.title = c ? "Développer le menu" : "Réduire le menu"; btn.setAttribute("aria-label", btn.title);
+      try { localStorage.setItem("adm-side", c ? "c" : "e"); } catch { /* ignoré */ }
+    };
+    btn.setAttribute("aria-pressed", String(root.classList.contains("side-c")));
+    btn.addEventListener("click", () => setCollapsed(!root.classList.contains("side-c")));
+    const drawer = (open) => {
+      document.body.classList.toggle("side-open", open); opener.setAttribute("aria-expanded", String(open)); scrim.hidden = !open;
+      if (open) (side.querySelector("a[aria-current]") || side.querySelector("summary, a"))?.focus();
+    };
+    opener.addEventListener("click", () => drawer(!document.body.classList.contains("side-open")));
+    scrim.addEventListener("click", () => drawer(false));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("side-open")) { drawer(false); opener.focus(); } });
+    mobile.addEventListener("change", () => drawer(false));
+    const groups = [...side.querySelectorAll("details.m-grp")];
+    for (const g of groups) {
+      g.addEventListener("toggle", () => { if (g.open) for (const o of groups) if (o !== g) o.open = false; });
+      // Barre réduite : un clic sur l'icône d'un groupe développe d'abord la barre (le groupe s'ouvre ensuite normalement)
+      g.querySelector("summary").addEventListener("click", () => { if (root.classList.contains("side-c") && !mobile.matches) setCollapsed(false); });
+    }
+  }
 }
 
 // ---- Recherche globale (Ctrl+K ou /) ----
@@ -929,4 +947,92 @@ for (const f of document.querySelectorAll("form.nl-send")) {
     else if (e.key === "Enter" && cur >= 0 && document.activeElement === document.body) rows[cur].querySelector("a.ttl").click();
     else if (e.key === "x" && cur >= 0) { const c = rows[cur].querySelector('input[name="ids"]'); if (c) c.checked = !c.checked; }
   });
+})();
+
+// Migration WordPress : envoi et analyse du fichier d'export, options, avancement. Tout texte venant de WordPress est inséré avec textContent.
+(() => {
+  const form = document.getElementById("wp-form");
+  if (!form) return;
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+  const nl = String.fromCharCode(10);
+  let timer = null;
+  const post = (url, body, headers = {}) => fetch(url, { method: "POST", headers: { "x-csrf": csrf, ...headers }, body });
+
+  function showAnalysis(a) {
+    const box = $("wp-analysis"); box.replaceChildren();
+    if (!a) { box.hidden = true; $("wp-options").hidden = true; return; }
+    const c = a.counts, ul = el("ul");
+    const li = (t) => ul.append(el("li", t));
+    box.append(el("p", "Site : " + (a.site.title || "(sans titre)") + (a.site.link ? " — " + a.site.link : "")));
+    li(c.posts + " article(s) : " + c.published + " publié(s), " + c.drafts + " brouillon(s), " + c.scheduled + " programmé(s), " + c.private + " privé(s)");
+    li(c.pages + " page(s)"); li(c.attachments + " fichier(s) média référencés"); li(c.comments + " commentaire(s) approuvé(s)"); li(c.tags + " étiquette(s)");
+    box.append(ul);
+    const clash = a.conflicts.posts.length + a.conflicts.pages.length;
+    if (clash) box.append(el("p", clash + " adresse(s) existent déjà dans ce blog : " + a.conflicts.posts.concat(a.conflicts.pages).slice(0, 8).join(", ") + (clash > 8 ? "…" : "") + ". Choisissez ci-dessous ce qu'il faut en faire.", "flash err"));
+    const other = Object.entries(a.other || {}).map(([k, v]) => v + " " + k).join(", ");
+    if (other) box.append(el("p", "Non importés (types propres à des extensions) : " + other + ".", "muted"));
+    box.hidden = false; $("wp-options").hidden = false;
+  }
+
+  function showJob(j) {
+    const card = $("wp-job"); if (!j) { card.hidden = true; return; }
+    card.hidden = false;
+    const running = j.state === "running";
+    $("wp-phase").textContent = running ? j.phase + (j.total ? " (" + j.done + " / " + j.total + ")" : "…") : j.state === "done" ? "Import terminé, site republié." : "Import interrompu : " + (j.error || "erreur");
+    const bar = $("wp-bar"); bar.max = Math.max(1, j.total || 1); bar.value = running ? j.done || 0 : bar.max; bar.hidden = !running && j.state !== "done";
+    $("wp-cancel").hidden = !running; $("wp-go").disabled = running;
+    const r = j.report, out = $("wp-report"); out.replaceChildren(); if (!r) return;
+    const ul = el("ul");
+    ul.append(el("li", r.created.length + " élément(s) créé(s), " + r.replaced.length + " remplacé(s), " + r.skipped.length + " ignoré(s)"));
+    ul.append(el("li", r.images.done + " image(s) copiée(s), " + r.images.failed + " en échec, " + r.images.remote + " laissée(s) sur leur site d'origine"));
+    ul.append(el("li", r.comments + " commentaire(s) importé(s), " + r.redirects + " ancienne(s) adresse(s) redirigée(s)"));
+    out.append(ul);
+    const list = (title, items, cls) => { if (!items.length) return; const d = el("details"); d.append(el("summary", title + " (" + items.length + ")")); const u = el("ul", undefined, cls); for (const t of items.slice(0, 60)) u.append(el("li", t)); d.append(u); out.append(d); };
+    list("Éléments importés", r.created.concat(r.replaced).map((x) => x.title + " → /" + x.slug + "/" + (x.draft ? " (brouillon)" : "")));
+    list("Ignorés", r.skipped.map((x) => x.title + " (" + x.why + ")"));
+    list("Avertissements", r.warnings, "muted"); list("Erreurs", r.errors, "err");
+    if (j.state === "done") { const p = el("p"); const a = el("a", "Voir les articles"); a.href = "/admin/posts"; p.append(a); out.append(p); }
+  }
+
+  async function refresh() {
+    let s; try { s = await (await fetch("/admin/migration/status", { headers: { accept: "application/json" } })).json(); } catch { return; }
+    showAnalysis(s.analysis);
+    $("wp-options").hidden = !s.hasFile || (s.job && s.job.state === "running");
+    showJob(s.job);
+    clearTimeout(timer);
+    if (s.job && s.job.state === "running") timer = setTimeout(refresh, 2000);
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const file = $("wp-file").files[0], btn = $("wp-analyse"), box = $("wp-analysis");
+    if (!file) return;
+    if (file.size > 64 * 1024 * 1024) { box.hidden = false; box.replaceChildren(el("p", "Fichier trop volumineux (64 Mo maximum). Compressez-le en .xml.gz.", "flash err")); return; }
+    btn.disabled = true; box.hidden = false; box.replaceChildren(el("p", "Analyse en cours…"));
+    try {
+      const r = await post("/admin/transfer/import", file, { "content-type": "application/xml", "x-source": "wordpress" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.analysis) box.replaceChildren(el("p", "Échec : " + (j.error || "erreur " + r.status), "flash err"));
+      else { await refresh(); }
+    } catch { box.replaceChildren(el("p", "Échec de l'envoi.", "flash err")); }
+    btn.disabled = false;
+  });
+
+  $("wp-run").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target, o = {}; for (const n of ["posts", "pages", "drafts", "private", "images", "comments", "redirects", "allDraft"]) o[n] = f.elements[n].checked; o.onConflict = f.elements.onConflict.value;
+    if (!confirm("Lancer l'import ? Le blog sera republié à la fin ; rien n'est visible des visiteurs avant.")) return;
+    $("wp-go").disabled = true;
+    const r = await post("/admin/migration/run", JSON.stringify(o), { "content-type": "application/json" });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { alert(j.error || "Échec du lancement."); $("wp-go").disabled = false; return; }
+    refresh();
+  });
+  $("wp-cancel").addEventListener("click", async () => { await post("/admin/migration/cancel", ""); });
+  $("wp-clear").addEventListener("click", async () => {
+    if (!confirm("Effacer le fichier d'export envoyé et le compte rendu ?")) return;
+    const r = await post("/admin/migration/clear", ""); if (r.ok) { $("wp-file").value = ""; refresh(); }
+  });
+  refresh();
 })();

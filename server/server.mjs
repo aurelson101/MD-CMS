@@ -27,6 +27,7 @@ import { createWafAdmin } from "../waf/admin.mjs";
 import { createEdgeAdmin } from "../edge/admin.mjs";
 import { createBackupAdmin } from "../backup/admin.mjs";
 import { createLangAdmin } from "./langadmin.mjs";
+import { createWpImport } from "./wpimport.mjs";
 import { createSecurityAdmin } from "./securityadmin.mjs";
 import { mapRequest, getSecurity, ipAllowed } from "./adminpath.mjs";
 import { createStatic } from "./static.mjs";
@@ -1208,7 +1209,7 @@ async function handleSearch(req, res) {
   if (low.length >= 1) {
     const push = (label, list) => { if (list.length) groups.push({ label, items: list.slice(0, 6) }); };
     const ok = (area) => canArea(s.user, area);
-    push("Pages de l'administration", V.NAV_ITEMS.filter(([k, l]) => ok(k) && l.toLowerCase().includes(low)).map(([k, l]) => ({ t: l, s: "", href: `/admin/${k}` })));
+    push("Pages de l'administration", V.navItems().filter(([k, l]) => ok(k) && l.toLowerCase().includes(low)).map(([k, l]) => ({ t: l, s: "", href: `/admin/${k}` })));
     const hit = (p) => `${p.title} ${p.slug} ${(p.tags || []).join(" ")}`.toLowerCase().includes(low);
     if (ok("posts")) push("Articles", listItems("post", { drafts: true }).filter(hit).map((p) => ({ t: p.title, s: p.draft ? "brouillon" : p.scheduled ? "programmé" : p.date, href: `/admin/posts/${p.slug}` })));
     if (ok("pages")) push("Pages", listItems("page", { drafts: true }).filter(hit).map((p) => ({ t: p.title, s: `/${p.slug}/`, href: `/admin/pages/${p.slug}` })));
@@ -1444,6 +1445,7 @@ const edgeAdmin = createEdgeAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badC
 const backupAdmin = createBackupAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit });
 const secAdmin = createSecurityAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, clientIp, mfaMissing: async () => (await db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'admin' AND totp_enabled = 0").get()).n });
 const langAdmin = createLangAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, rebuild });
+const wpImport = createWpImport({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, json, audit, rebuild, db, sniff });
 const wafAdmin = createWafAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, clientIp });
 
 // ---------- Monétisation (AurelSon Affiliate Engine) : rubrique d'administration, réservée à l'administrateur ----------
@@ -2029,6 +2031,8 @@ async function handleTransfer(req, res, sub) {
     res.writeHead(200, { ...head(), "content-type": "application/zip", "content-disposition": `attachment; filename="blog-export-${todayParis()}.zip"`, "content-length": zip.length, "cache-control": "no-store" });
     return res.end(zip);
   }
+  // Export WordPress (XML) : même route, qui accepte déjà les gros corps côté nginx ; analyse et options dans /admin/migration
+  if (req.headers["x-source"] === "wordpress") return wpImport.upload(req, res, s);
   // Import : le fichier ZIP est le corps de la requête ; options dans les en-têtes
   if (!csrfOk(req, s, null)) return json(res, 403, { error: "csrf" });
   const replace = req.headers["x-mode"] === "replace", withConfig = req.headers["x-config"] === "1";
@@ -2099,7 +2103,7 @@ async function handleTransfer(req, res, sub) {
   return json(res, 200, { ok: true, report: rep });
 }
 
-const ASSETS = { "admin.css": "text/css; charset=utf-8", "admin.js": "text/javascript; charset=utf-8", "themetoggle.js": "text/javascript; charset=utf-8" };
+const ASSETS = { "admin.css": "text/css; charset=utf-8", "admin.js": "text/javascript; charset=utf-8", "sideinit.js": "text/javascript; charset=utf-8", "themetoggle.js": "text/javascript; charset=utf-8" };
 
 async function route(req, res) {
   const url = new URL(req.url, "http://x"), path = url.pathname.replace(/\/+$/, "") || "/", method = req.method;
@@ -2219,6 +2223,8 @@ async function route(req, res) {
   if (path === "/admin/sauvegardes" || path.startsWith("/admin/sauvegardes/")) return backupAdmin(req, res, path);
   if (path === "/admin/securite" || path.startsWith("/admin/securite/")) return secAdmin(req, res, path);
   if (path === "/admin/langues" || path.startsWith("/admin/langues/")) return langAdmin(req, res, path);
+  if (method === "GET" && (path === "/admin/extensions" || path === "/admin/themes")) { const s = await gate(req, res); if (!s) return; const ctx = await ctxOf(s); return send(res, 200, path === "/admin/themes" ? V.themesPage(ctx) : V.extensionsPage(ctx)); }
+  if (path === "/admin/migration" || path.startsWith("/admin/migration/")) return wpImport.handle(req, res, path);
   if (path === "/admin/waf" || path.startsWith("/admin/waf/")) return wafAdmin(req, res, path);
   if (path === "/admin/monetisation" || path.startsWith("/admin/monetisation/")) return affAdmin(req, res, path);
   if (path === "/admin/quality/fix" && method === "POST") {

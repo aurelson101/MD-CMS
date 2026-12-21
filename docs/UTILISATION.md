@@ -1,5 +1,16 @@
 # Utilisation
 
+## Naviguer dans l'administration
+
+Le menu est une **barre latérale à gauche**, organisée comme dans les CMS courants : Accueil, **Contenu** (articles, pages, médias, albums, qualité), **Échanges** (commentaires, avis, newsletter, e-mails), **Apparence** (thèmes, widgets, menus du site), **Extensions**, **Outils** (migration WordPress, export / import), **Utilisateurs**, **Réglages** (général, langues, monétisation), **Sécurité** (accès, pare-feu, cache, sauvegardes) et **Suivi** (statistiques, système, journal).
+
+- Un clic sur une rubrique déplie ses pages ; celle où vous êtes reste ouverte, avec sa page en couleur.
+- Le bouton **‹** en haut de la barre la réduit à ses icônes (votre choix est mémorisé dans ce navigateur) ; un clic sur une icône la redéploie.
+- Sur téléphone et tablette, la barre devient un tiroir ouvert par le bouton **Menu**.
+- Chaque rôle ne voit que ses rubriques : l'éditeur gère le contenu, le modérateur les commentaires, l'administrateur tout le reste. Masquer une entrée n'est qu'un confort : l'accès est de toute façon refusé côté serveur.
+- **Ctrl + K** (ou **/**) ouvre la recherche dans toute l'administration.
+- **Extensions** et **Thèmes** sont des rubriques préparées : l'emplacement existe, l'installation de contenu tiers viendra plus tard. Le menu est un registre (`server/menu.mjs`) auquel une extension ajoutera sa propre rubrique.
+
 ## Écrire un article
 
 Depuis l'administration : **Articles → Nouvel article**. Le texte est sauvegardé en continu (navigateur et serveur), chaque enregistrement crée une version consultable et comparable dans l'historique.

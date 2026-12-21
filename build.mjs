@@ -10,7 +10,7 @@ import { gzipSync } from "node:zlib";
 import { openDb, dbConfig } from "./server/db.mjs";
 import { ROOT, DATA, getSite, getMenu, getMediaMeta, getAlbums, getPreviews, getWidgets } from "./lib/config.mjs";
 import { esc, slugify, safeUrl, markdown } from "./lib/markdown.mjs";
-import { listItems, readTranslation, scanTranslations, todayParis } from "./lib/content.mjs";
+import { listItems, readTranslation, scanTranslations, todayParis, RESERVED } from "./lib/content.mjs";
 import { getLangConfig, langInfo, intlLocale, localize } from "./lib/i18n.mjs";
 import { affiliatePlan, placeInBody } from "./affiliate/render.mjs";
 import { getWaf } from "./waf/config.mjs";
@@ -739,8 +739,17 @@ ${t.posts.slice(0, 30).map((p) => `<item><title>${esc(p.title)}</title><link>${S
 }
 
 // Redirections (Réglages) : pages meta-refresh + canonical, écrites en dernier ; ignorées si l'adresse existe déjà
-for (const r of SITE.redirects || []) {
-  if (!r?.from || !r?.to || !/^\/[a-z0-9._~\/-]+\/$/i.test(r.from) || r.from.includes("..") || existsSync(join(OUT, r.from.replace(/^\/+|\/+$/g, "")))) continue;
+// Anciennes adresses d'une migration WordPress (config/redirects.json, écrit par l'import) : mêmes pages que ci-dessus, dans un fichier à part
+// pour ne pas alourdir le formulaire des Réglages (des milliers de lignes). Une adresse dont le premier segment est réservé
+// ou dont la cible n'existe pas (brouillon non publié) est ignorée.
+let migrated = [];
+try {
+  migrated = Object.entries(JSON.parse(readFileSync(join(ROOT, "config", "redirects.json"), "utf8"))).slice(0, 5000)
+    .map(([from, to]) => ({ from, to })).filter(({ from, to }) => typeof from === "string" && typeof to === "string" && /^\/[a-z0-9._~%-]+(\/[a-z0-9._~%-]+)*\/$/i.test(from) && from.length <= 200
+      && !RESERVED.has(from.split("/")[1]) && /^\/[a-z0-9]+(-[a-z0-9]+)*\/$/.test(to) && existsSync(join(OUT, to.slice(1), "index.html")));
+} catch { /* aucune migration */ }
+for (const r of [...(SITE.redirects || []), ...migrated]) {
+  if (!r?.from || !r?.to || !/^\/[a-z0-9._~%\/-]+\/$/i.test(r.from) || r.from.includes("..") || existsSync(join(OUT, r.from.replace(/^\/+|\/+$/g, "")))) continue;
   const to = esc(r.to), abs = esc(r.to.startsWith("/") ? SITE.url + r.to : r.to);
   write(r.from, `<!doctype html><html lang="${SITE.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page déplacée</title><meta name="robots" content="noindex"><link rel="canonical" href="${abs}"><meta http-equiv="refresh" content="0; url=${to}"></head><body><p>Cette page a été déplacée : <a href="${to}">${to}</a></p></body></html>\n`);
 }

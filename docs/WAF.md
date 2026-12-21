@@ -1,6 +1,6 @@
 # WAF du blog
 
-Pare-feu applicatif au niveau nginx, piloté depuis **Admin → Suivi → WAF** (administrateur uniquement).
+Pare-feu applicatif au niveau nginx, piloté depuis **Admin → Sécurité → Pare-feu (WAF)** (administrateur uniquement).
 
 ## Fonctionnement
 1. L'administration enregistre les réglages (`config/waf.json`) et les listes d'adresses (`data/waf/lists.json`), puis génère `data/waf/waf-http.conf` (variables nginx `map`/`geo`).

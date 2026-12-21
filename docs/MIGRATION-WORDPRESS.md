@@ -1,0 +1,94 @@
+# Migrer un blog WordPress vers MD-CMS
+
+Rubrique **Migration WordPress** de l'administration (menu **Outils**). Elle convertit un export WordPress en articles et pages Markdown, copie les images, reprend les commentaires et redirige les anciennes adresses. Elle est **réservée à l'administrateur** et ne crée aucune page ni route publique : un visiteur ne voit rien, et le site n'est régénéré qu'à la fin de l'import.
+
+## En bref
+
+1. Dans WordPress : **Outils → Exporter → Tout le contenu → Télécharger le fichier d'exportation** (un fichier `.xml`).
+2. Dans MD-CMS : **Outils → Migration WordPress** → choisir le fichier → **Analyser**. Rien n'est écrit à cette étape ; un résumé s'affiche (nombre d'articles, brouillons, commentaires, adresses déjà prises).
+3. Cocher les options → **Lancer l'import**. Une barre d'avancement s'affiche ; vous pouvez fermer la page, l'import continue sur le serveur.
+4. Relire le compte rendu, puis les articles dans **Articles**.
+
+L'ancien site doit rester en ligne pendant l'import : les images sont téléchargées depuis lui.
+
+## Ce qui est repris
+
+| WordPress | MD-CMS |
+| --- | --- |
+| Titre, contenu | Titre, corps converti en Markdown |
+| Date et heure de publication | `date` et `time` (un article programmé reste programmé) |
+| Adresse (`post_name`) | Adresse (slug) ; accents retirés, doublons et mots réservés renommés (`…-2`) |
+| Étiquettes et catégories | Tags (la catégorie « Uncategorized / Non classé » est ignorée) |
+| Extrait | Description ; à défaut, début du premier paragraphe |
+| Image mise en avant | Image de couverture (copiée dans la médiathèque) |
+| Images du contenu | Copiées dans la médiathèque (WebP, métadonnées GPS/EXIF supprimées), liens vers les originaux supprimés, **miniatures `-300x200` remplacées par l'original** |
+| Galeries, légendes (`[gallery]`, `[caption]`, blocs Gutenberg) | Bloc `:::gallery`, image suivie de sa légende en italique |
+| Liens vers d'autres articles du site | Réécrits vers les nouvelles adresses (`/mon-article/`) |
+| Commentaires approuvés (avec leurs réponses) | Commentaires approuvés ; **l'adresse e-mail n'est pas conservée** ; spam, en attente, pings et rétroliens ignorés |
+| Anciennes adresses (`/2021/05/mon-article/`) | Pages de redirection générées avec le site (voir plus bas) |
+| Brouillons, contenus privés | Importés **en brouillon**, invisibles des visiteurs (option) |
+| Commentaires fermés (`comment_status`) | `comments: off` |
+
+## Conversion HTML → Markdown
+
+Gérés : titres, paragraphes, gras, italique, barré, surligné, liens, images, listes (imbriquées), citations, code (langage détecté : `language-xxx`, `brush: xxx`), tableaux, séparateurs, vidéos YouTube/Vimeo (placées sur leur ligne, donc rendues en lien), marqueur « Lire la suite » (`<!--more-->`), contenu classique sans balises `<p>` (les lignes vides séparent les paragraphes).
+
+Limites, dues au Markdown de MD-CMS (voir `docs/UTILISATION.md`) :
+
+- pas de saut de ligne forcé : un `<br>` devient un nouveau paragraphe ;
+- une liste ne contient que du texte en ligne ; un tableau aussi ;
+- les numéros de départ d'une liste (`start="3"`) ne sont pas conservés ;
+- un `*` isolé dans le texte devient `∗` (U+2217), sans quoi il serait pris pour de l'italique ;
+- les pages sont à plat : la page parente n'est pas conservée (un avertissement l'indique).
+
+**Supprimés, par sécurité ou parce qu'inutiles** : `script`, `style`, formulaires, `svg`, boutons, liens `javascript:` ou `data:`, pixels espions, émojis-images (remplacés par leur texte alternatif).
+
+**Shortcodes** : `[caption]`, `[gallery]`, `[embed]`, `[youtube]`, `[vimeo]`, `[video]`, `[audio]` sont convertis. Les shortcodes d'extensions (formulaires de contact, constructeurs de pages…) ne peuvent pas l'être : ils sont retirés et listés dans les avertissements du compte rendu, pour que vous sachiez quels articles revoir. Un texte entre crochets sans paramètre (`[sic]`, `[1]`) est conservé.
+
+## Options
+
+| Option | Effet |
+| --- | --- |
+| Articles, pages | Ce qui est importé |
+| Brouillons, contenus privés | Importés comme brouillons |
+| Copier les images | Télécharge celles de l'ancien site et de son CDN WordPress ; celles d'autres sites restent des liens distants (comptées dans le compte rendu). 3 000 images au plus, 45 minutes au plus |
+| Commentaires | Commentaires approuvés, sans e-mail |
+| Rediriger les anciennes adresses | Écrit `config/redirects.json` |
+| Tout importer en brouillon | Pour relire avant de publier |
+| Adresse déjà utilisée | **Ne pas toucher** (défaut), importer sous une adresse voisine, ou **remplacer** (l'ancienne version reste dans l'historique de l'article) |
+
+L'import peut être relancé : les commentaires déjà importés ne sont pas dupliqués, et le choix « ne pas toucher » ignore ce qui existe déjà.
+
+## Anciennes adresses et référencement
+
+Si votre ancien site utilisait `/%year%/%monthnum%/%postname%/`, ces adresses sont indexées par les moteurs de recherche. À la génération du site, MD-CMS crée pour chacune une petite page de redirection (`<meta http-equiv="refresh">` immédiate, `rel="canonical"` vers la nouvelle adresse), **sans toucher à la configuration nginx**. Ne sont pas créées :
+
+- les adresses dont l'article n'est pas publié (brouillon) ;
+- celles déjà occupées par une vraie page ou dont le premier segment est réservé (`admin`, `api`, `feed`…) ;
+- les adresses à paramètres (`/?p=123`) : un site statique ne les voit pas. Les liens internes de vos articles, eux, sont réécrits.
+
+La liste se trouve dans `config/redirects.json` (5 000 entrées au plus) ; vous pouvez la modifier à la main, puis régénérer le site. Pour une redirection **301** stricte, reportez-la dans nginx.
+
+Si votre domaine change, ajoutez aussi sur l'ancien site une redirection 301 globale vers le nouveau.
+
+## Sécurité et confidentialité
+
+- **Administrateur uniquement** : la rubrique est refusée aux éditeurs et modérateurs, et ses actions exigent une session valide, la double authentification et le jeton CSRF. Chaque étape est journalisée (`wp_analyse`, `wp_import_start`, `wp_import`).
+- **L'envoi passe par `/admin/transfer/import`** (en-tête `x-source: wordpress`) : cette route accepte déjà les corps jusqu'à 64 Mo côté nginx, **aucune règle nginx n'est à ajouter**. Le fichier peut être compressé (`.xml.gz`) pour passer sous la limite.
+- Le fichier d'export est conservé dans `data/migration/` (droits 600) le temps de l'import, puis **supprimé** ; le bouton « Effacer le fichier envoyé » le retire avant.
+- Lecture XML sans entités personnalisées (pas d'expansion exponentielle), profondeur et nombre de balises bornés ; contenu HTML plafonné à 2 Mo par article.
+- Téléchargement d'images protégé contre le SSRF (HTTPS, adresses privées refusées au moment de la connexion, taille et durée bornées), comme l'import d'images de l'éditeur.
+- Le Markdown produit ne contient aucun HTML : il traverse le même rendu que vos articles (aucune balise ni URL dangereuse ne ressort).
+- Les titres et textes venant de WordPress sont affichés dans l'administration avec `textContent` (jamais interprétés comme du HTML).
+
+## Dépannage
+
+| Message | Cause |
+| --- | --- |
+| « Ce fichier n'est pas un export WordPress » | Prenez **Tout le contenu** dans Outils → Exporter ; un export de plugin ne convient pas |
+| « Requête trop volumineuse » | Plus de 64 Mo : compressez en `.xml.gz` |
+| Images « en échec » | L'ancien site refuse les téléchargements automatiques (protection anti-hotlink, pare-feu) ou l'image n'existe plus ; elle reste un lien vers l'ancien site |
+| « Interrompu par un redémarrage » | Renvoyez le fichier et relancez : les éléments déjà importés sont ignorés |
+| Article presque vide | Contenu fabriqué par un constructeur de pages (Elementor, Divi…) : l'export ne contient que des shortcodes ; reprenez-le à la main |
+
+Technique : `lib/wordpress.mjs` (lecture XML, conversion, sans dépendance ni entrée/sortie, testée seule), `server/wpimport.mjs` (rubrique, import en tâche de fond), tests dans `tests/wordpress.test.mjs`.
