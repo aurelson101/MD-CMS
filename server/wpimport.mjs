@@ -11,7 +11,7 @@ import { DATA, ROOT } from "../lib/config.mjs";
 import { slugify } from "../lib/markdown.mjs";
 import { saveItem, readItem, RESERVED, todayParis } from "../lib/content.mjs";
 import { allLanguages } from "../lib/i18n.mjs";
-import { parseWxr, prepare, toMarkdown, imageUrls, describe } from "../lib/wordpress.mjs";
+import { buildMenu, parseWxr, prepare, toMarkdown, imageUrls, describe } from "../lib/wordpress.mjs";
 import { fetchImage } from "./fetchimg.mjs";
 import { processUpload } from "./media.mjs";
 import { snapshot } from "./history.mjs";
@@ -53,7 +53,7 @@ export function createWpImport(D) {
       counts: { posts: wx.posts.length, pages: wx.pages.length, published: count(["publish"]), drafts: count(["draft", "pending"]), scheduled: count(["future"]), private: count(["private"]),
         attachments: wx.attachments.size, comments: wx.posts.reduce((n, p) => n + p.comments.filter((c) => c.approved).length, 0), tags: new Set(wx.posts.flatMap((p) => p.tags)).size },
       conflicts: { posts: exists("post", wx.posts).slice(0, 50), pages: exists("page", wx.pages).slice(0, 50) },
-      other: wx.other, skipped: wx.skipped,
+      other: wx.other, skipped: wx.skipped, menus: [...wx.menus].map(([name, l]) => ({ name, count: l.length })).slice(0, 20),
       sample: wx.posts.slice(0, 6).map((p) => ({ title: p.title, slug: p.slug, date: p.date, status: p.status })),
     };
     writeSecret(XML, xml);
@@ -201,6 +201,26 @@ export function createWpImport(D) {
         writeFileSync(`${REDIRECTS}.tmp`, JSON.stringify(merged, null, 1)); renameSync(`${REDIRECTS}.tmp`, REDIRECTS);
       }
 
+      // 7. Menu du site (facultatif) : l'ancien menu est conservé dans config/menu.avant-wordpress.json
+      if (o.menu && wx.menus.has(o.menu)) {
+        const hidden = (it) => o.allDraft || it.password || ["draft", "pending", "private"].includes(it.status);
+        const byId = new Map([...wx.posts, ...wx.pages].map((it) => [it.id, it])), savedIds = new Map(saved.map((p) => [p.it.id, p]));
+        const resolve = (id) => {
+          const sv = savedIds.get(id); if (sv) return hidden(sv.it) ? null : { url: `/${sv.slug}/`, title: sv.it.title };
+          const it = byId.get(id);                                           // déjà présent dans le blog (conflit « ne pas toucher »)
+          return it && !hidden(it) && readItem(it.type, it.slug) ? { url: `/${it.slug}/`, title: it.title } : null;
+        };
+        const m = buildMenu(wx.menus.get(o.menu), { resolve, base });
+        if (!m.items.length) warn(`Menu « ${o.menu} » : aucune entrée reprise (contenus non importés ou liens vides). Le menu actuel est conservé.`);
+        else {
+          const f = join(ROOT, "config", "menu.json"); mkdirSync(join(ROOT, "config"), { recursive: true });
+          if (existsSync(f)) writeFileSync(join(ROOT, "config", "menu.avant-wordpress.json"), readFileSync(f));
+          writeFileSync(`${f}.tmp`, JSON.stringify(m.items, null, 2)); renameSync(`${f}.tmp`, f);
+          rep.menu = { name: o.menu, items: m.items.length, skipped: m.skipped };
+          if (m.skipped) warn(`Menu : ${m.skipped} entrée(s) non reprise(s) (contenu non importé, lien vide ou adresse refusée).`);
+        }
+      }
+
       setJob({ phase: "Publication du site" }, true);
       await rebuild();
       await audit(userId, "wp_import", req, `${rep.created.length} créés, ${rep.replaced.length} remplacés, ${rep.images.done} images, ${rep.comments} commentaires`);
@@ -232,6 +252,7 @@ export function createWpImport(D) {
 <label class="chk"><input type="checkbox" name="redirects" checked> <span>Rediriger les anciennes adresses<br><small class="muted">Par exemple /2021/05/mon-article/ vers /mon-article/ : le référencement est conservé.</small></span></label>
 <label class="chk"><input type="checkbox" name="allDraft"> <span>Tout importer en brouillon<br><small class="muted">Pour relire avant de publier.</small></span></label>
 </div>
+<label hidden>Reprendre un menu WordPress<select name="menu" id="wp-menu"><option value="">Ne pas toucher au menu actuel</option></select><small class="muted">Remplace le menu du site (l'ancien est gardé dans config/menu.avant-wordpress.json). Seuls les contenus importés ou déjà présents sont repris.</small></label>
 <label>Si une adresse existe déjà dans le blog<select name="onConflict"><option value="skip">Ne pas toucher à l'existant (recommandé)</option><option value="rename">Importer sous une adresse voisine (…-2)</option><option value="replace">Remplacer (l'ancienne version reste dans l'historique)</option></select></label>
 <p><button class="btn" id="wp-go" type="submit">Lancer l'import</button> <button class="btn ghost" id="wp-clear" type="button">Effacer le fichier envoyé</button></p></form></div>
 <div class="card tight" id="wp-job" hidden aria-live="polite"><h2>Avancement</h2><p id="wp-phase"></p><progress id="wp-bar" max="100" value="0" style="width:100%"></progress><div id="wp-report"></div>
@@ -255,7 +276,7 @@ export function createWpImport(D) {
     if (sub === "run") {
       let o; try { o = JSON.parse((await readBody(req, 10_000)).toString("utf8") || "{}"); } catch { return json(res, 400, { error: "Requête invalide." }); }
       const opts = { posts: o.posts === true, pages: o.pages === true, drafts: o.drafts === true, private: o.private === true, images: o.images === true, comments: o.comments === true,
-        redirects: o.redirects === true, allDraft: o.allDraft === true, onConflict: CONFLICT.has(o.onConflict) ? o.onConflict : "skip" };
+        redirects: o.redirects === true, menu: typeof o.menu === "string" ? o.menu.slice(0, 60) : "", allDraft: o.allDraft === true, onConflict: CONFLICT.has(o.onConflict) ? o.onConflict : "skip" };
       if (job?.state === "running") return json(res, 409, { error: "Un import est déjà en cours." });
       if (!existsSync(XML)) return json(res, 400, { error: "Envoyez d'abord le fichier d'export." });
       await audit(s.user.id, "wp_import_start", req, JSON.stringify(opts));

@@ -970,7 +970,8 @@ for (const f of document.querySelectorAll("form.nl-send")) {
     box.append(ul);
     const clash = a.conflicts.posts.length + a.conflicts.pages.length;
     if (clash) box.append(el("p", clash + " adresse(s) existent déjà dans ce blog : " + a.conflicts.posts.concat(a.conflicts.pages).slice(0, 8).join(", ") + (clash > 8 ? "…" : "") + ". Choisissez ci-dessous ce qu'il faut en faire.", "flash err"));
-    const NAMES = { nav_menu_item: "élément(s) de menu (à recréer dans la page Menu)", wp_block: "bloc(s) réutilisable(s)", wp_template: "modèle(s) de thème", wp_template_part: "partie(s) de modèle", wp_global_styles: "réglage(s) de style", wp_navigation: "menu(s) de navigation", custom_css: "CSS personnalisé", customize_changeset: "brouillon(s) du personnalisateur", oembed_cache: "cache d'intégration", revision: "révision(s)", product: "produit(s) WooCommerce", shop_order: "commande(s) WooCommerce", elementor_library: "modèle(s) Elementor", acf_field_group: "groupe(s) de champs ACF" };
+    const sel = $("wp-menu"); if (sel) { sel.replaceChildren(el("option", "Ne pas toucher au menu actuel")); (a.menus || []).forEach((m) => { const o = el("option", m.name + " (" + m.count + " entrées)"); o.value = m.name; sel.append(o); }); sel.closest("label").hidden = !(a.menus || []).length; }
+    const NAMES = { wp_block: "bloc(s) réutilisable(s)", wp_template: "modèle(s) de thème", wp_template_part: "partie(s) de modèle", wp_global_styles: "réglage(s) de style", wp_navigation: "menu(s) de navigation", custom_css: "CSS personnalisé", customize_changeset: "brouillon(s) du personnalisateur", oembed_cache: "cache d'intégration", revision: "révision(s)", product: "produit(s) WooCommerce", shop_order: "commande(s) WooCommerce", elementor_library: "modèle(s) Elementor", acf_field_group: "groupe(s) de champs ACF" };
     const other = Object.entries(a.other || {}).map(([k, v]) => v + " " + (NAMES[k] || "contenu de type « " + k.replace(/[^\w-]/g, "").slice(0, 40) + " »")).join(" · ");
     if (other) box.append(el("p", "Non repris (propres à WordPress ou à des extensions) : " + other + ".", "muted"));
     box.hidden = false; $("wp-options").hidden = false;
@@ -985,6 +986,7 @@ for (const f of document.querySelectorAll("form.nl-send")) {
     $("wp-cancel").hidden = !running; $("wp-go").disabled = running;
     const r = j.report, out = $("wp-report"); out.replaceChildren(); if (!r) return;
     const ul = el("ul");
+    if (r.menu) ul.append(el("li", "Menu « " + r.menu.name + " » repris : " + r.menu.items + " entrée(s)" + (r.menu.skipped ? ", " + r.menu.skipped + " écartée(s)" : "")));
     ul.append(el("li", r.created.length + " élément(s) créé(s), " + r.replaced.length + " remplacé(s), " + r.skipped.length + " ignoré(s)"));
     ul.append(el("li", r.images.done + " image(s) copiée(s), " + r.images.failed + " en échec, " + r.images.remote + " laissée(s) sur leur site d'origine"));
     ul.append(el("li", r.comments + " commentaire(s) importé(s), " + r.redirects + " ancienne(s) adresse(s) redirigée(s)"));
@@ -1022,7 +1024,7 @@ for (const f of document.querySelectorAll("form.nl-send")) {
 
   $("wp-run").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const f = e.target, o = {}; for (const n of ["posts", "pages", "drafts", "private", "images", "comments", "redirects", "allDraft"]) o[n] = f.elements[n].checked; o.onConflict = f.elements.onConflict.value;
+    const f = e.target, o = {}; for (const n of ["posts", "pages", "drafts", "private", "images", "comments", "redirects", "allDraft"]) o[n] = f.elements[n].checked; o.onConflict = f.elements.onConflict.value; o.menu = f.elements.menu ? f.elements.menu.value : "";
     if (!confirm("Lancer l'import ? Le blog sera republié à la fin ; rien n'est visible des visiteurs avant.")) return;
     $("wp-go").disabled = true;
     const r = await post("/admin/migration/run", JSON.stringify(o), { "content-type": "application/json" });

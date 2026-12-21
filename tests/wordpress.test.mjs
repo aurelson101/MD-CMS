@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:net";
 import { gzipSync } from "node:zlib";
-import { parseXml, parseWxr, htmlToMarkdown, decodeEntities, htmlText } from "../lib/wordpress.mjs";
+import { parseXml, parseWxr, htmlToMarkdown, decodeEntities, htmlText, buildMenu } from "../lib/wordpress.mjs";
 import { markdown } from "../lib/markdown.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,6 +22,8 @@ ${o.url ? `<wp:attachment_url>${cdata(o.url)}</wp:attachment_url>` : ""}${(o.com
 const wxr = (items) => `<?xml version="1.0" encoding="UTF-8" ?><rss version="2.0" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:wp="http://wordpress.org/export/1.2/">
 <channel><title>Mon vieux blog</title><link>https://old.example.org</link><language>fr-FR</language><wp:wxr_version>1.2</wp:wxr_version>${items.join("\n")}</channel></rss>`;
 
+const navItem = (o) => `<item><title>${cdata(o.title || "")}</title><wp:post_id>${o.id}</wp:post_id><wp:post_type>${cdata("nav_menu_item")}</wp:post_type><wp:status>${cdata("publish")}</wp:status><wp:menu_order>${o.order}</wp:menu_order>
+<category domain="nav_menu" nicename="principal">${cdata("Principal")}</category>${Object.entries({ _menu_item_type: o.type, _menu_item_menu_item_parent: o.parent || 0, _menu_item_object_id: o.object || 0, _menu_item_url: o.url || "" }).map(([k, v]) => `<wp:postmeta><wp:meta_key>${cdata(k)}</wp:meta_key><wp:meta_value>${cdata(v)}</wp:meta_value></wp:postmeta>`).join("")}</item>`;
 const SITE = "https://old.example.org", UP = `${SITE}/wp-content/uploads/2020/05`;
 const FIXTURE = wxr([
   item({ id: 10, title: "Premier &amp; meilleur", name: "premier", link: `${SITE}/2020/05/premier/`, thumb: 20, cats: [["category", "Uncategorized", "uncategorized"], ["post_tag", "Cuisine", "cuisine"], ["category", "Voyages", "voyages"]],
@@ -39,7 +41,9 @@ const FIXTURE = wxr([
   item({ id: 17, title: "Accent", name: "caf%c3%a9-cr%c3%a8me", html: "<p>accents</p>" }),
   item({ id: 30, title: "À propos", type: "page", name: "mes-projets", link: `${SITE}/mes-projets/`, html: "<p>Qui suis-je ?</p>" }),
   item({ id: 20, title: "photo", type: "attachment", status: "inherit", url: `${UP}/photo.jpg`, parent: 10 }),
-  item({ id: 99, title: "menu", type: "nav_menu_item", status: "publish" }),
+  navItem({ id: 101, order: 1, type: "post_type", object: 30 }), navItem({ id: 102, order: 2, title: "Blog", type: "custom", url: `${SITE}/blog/` }), navItem({ id: 103, order: 3, title: "GitHub", type: "custom", url: "https://github.com/exemple" }),
+  navItem({ id: 104, order: 4, title: "Deuxième", type: "post_type", object: 11, parent: 102 }), navItem({ id: 105, order: 5, title: "Ancre", type: "custom", url: "#" }), navItem({ id: 106, order: 6, title: "Brouillon", type: "post_type", object: 12 }),
+  navItem({ id: 107, order: 7, title: "Piégé", type: "custom", url: "javascript:alert(1)" }),
 ]);
 
 // ---------- Lecture du XML ----------
@@ -57,7 +61,7 @@ test("XML : CDATA, entités, commentaires, balises auto-fermantes ; refus des en
 test("WXR : articles, pages, brouillons, corbeille, étiquettes, catégories, vignette, commentaires, adresses percent-encodées", () => {
   const w = parseWxr(FIXTURE);
   assert.equal(w.site.title, "Mon vieux blog"); assert.equal(w.site.link, SITE);
-  assert.equal(w.posts.length, 10); assert.equal(w.pages.length, 1); assert.equal(w.skipped.trash, 1); assert.equal(w.other.nav_menu_item, 1);
+  assert.equal(w.posts.length, 10); assert.equal(w.pages.length, 1); assert.equal(w.skipped.trash, 1); assert.equal(w.other.nav_menu_item, undefined); assert.equal(w.menus.get("Principal").length, 7);
   const p = w.posts.find((x) => x.id === 10);
   assert.equal(p.title, "Premier & meilleur"); assert.equal(p.date, "2020-05-12"); assert.equal(p.time, "14:30"); assert.deepEqual(p.tags, ["Cuisine"]); assert.deepEqual(p.categories, ["Voyages"]);
   assert.equal(p.thumb, 20); assert.equal(w.attachments.get(20).url, `${UP}/photo.jpg`);
@@ -159,7 +163,7 @@ test("Import : adresses, images (originales, une seule fois), liens internes, co
     const wp = createWpImport({ V: {}, db, sniff, fetchImage, rebuild: async () => {}, audit: async () => {}, json() {}, send() {} });
     const out = [];
     const go = async (o) => { const a = wp.analyse(readFileSync("export.xml")); await wp.run({ posts: true, pages: true, images: true, comments: true, redirects: true, onConflict: "skip", ...o }, 1, { headers: {}, socket: {} }); return a; };
-    const a = await go({});
+    const a = await go({ menu: "Principal" });
     const st = JSON.parse(readFileSync("data/migration/status.json", "utf8"));
     out.push({ analysis: a.counts, conflicts: a.conflicts, job: st.job.state, report: st.job.report, calls: calls.slice(), bienvenueTouched: readFileSync("posts/bienvenue.md", "utf8").includes("Contenu WordPress") });
     out.push({ comments: await db.all("SELECT slug, name, body, status, parent_id, created_at, email FROM comments ORDER BY id") });
@@ -193,6 +197,9 @@ test("Import : adresses, images (originales, une seule fois), liens internes, co
   // commentaires : approuvés seulement, réponse rattachée, e-mail non conservé, texte nettoyé
   assert.equal(cm.comments.length, 3); assert.equal(cm.comments[0].body, "Super article !"); assert.equal(cm.comments[0].email, null);
   assert.equal(cm.comments[0].status, "approved"); assert.equal(cm.comments[1].parent_id > 0, true); assert.equal(cm.comments[0].created_at, Date.parse("2020-05-13T08:00:00Z") / 1000);
+  // menu WordPress : entrées reprises dans config/menu.json, ancien menu sauvegardé, entrées inutilisables écartées
+  assert.deepEqual(JSON.parse(readFileSync(join(copy, "config", "menu.json"), "utf8")), [{ label: "À propos", url: "/mes-projets/" }, { label: "Blog", url: "/blog/", children: [{ label: "Deuxième", url: "/deuxieme/" }] }, { label: "GitHub", url: "https://github.com/exemple" }]);
+  assert.ok(existsSync(join(copy, "config", "menu.avant-wordpress.json"))); assert.deepEqual(first.report.menu, { name: "Principal", items: 3, skipped: 3 });
   // anciennes adresses
   assert.deepEqual(JSON.parse(readFileSync(join(copy, "config", "redirects.json"), "utf8")), { "/2020/05/premier/": "/premier/", "/2020/06/deuxieme/": "/deuxieme/" });
   assert.ok(!existsSync(join(copy, "data", "migration", "export.xml")), "le fichier d'export est supprimé après l'import");
@@ -248,4 +255,15 @@ test("Serveur : accès réservé à l'administrateur, envoi et import par l'inte
   assert.ok(existsSync(join(copy, "dist", "premier", "index.html")), "article publié");
   assert.match(readFileSync(redirectPage, "utf8"), /<meta http-equiv="refresh" content="0; url=\/premier\/">/); assert.match(readFileSync(redirectPage, "utf8"), /rel="canonical" href="http:\/\/127\.0\.0\.1:\d+\/premier\/"/);
   assert.equal((await admin("/admin/migration/clear", { method: "POST", body: "" })).status, 200);
+});
+
+test("Menu WordPress : deux niveaux au plus, 30 entrées au plus, orphelins remontés, adresses refusées, liens de l'ancien site relatifs", () => {
+  const e = (id, parent, title, url, extra = {}) => ({ id, parent, order: id, title, type: "custom", objectId: 0, url, ...extra });
+  const r = buildMenu([e(1, 0, "A", "https://www.old.example.org/a/?x=1#top"), e(2, 1, "B", "/b/"), e(3, 2, "C (petit-enfant)", "/c/"), e(4, 99, "Orphelin", "/o/"), e(5, 0, "", "/vide/"), e(6, 0, "Tab", "java\tscript:x"), e(7, 0, "Tax", "", { type: "taxonomy", objectId: 4 })],
+    { base: "https://old.example.org", resolve: () => null });
+  assert.deepEqual(r.items, [{ label: "A", url: "/a/#top", children: [{ label: "B", url: "/b/" }, { label: "C (petit-enfant)", url: "/c/" }] }, { label: "Orphelin", url: "/o/" }, { label: "Tax", url: "/tags/" }]);   // un orphelin (parent absent de l'export) remonte au premier niveau
+  assert.equal(r.skipped, 2);                                                   // titre vide, adresse piégée
+  const many = buildMenu(Array.from({ length: 80 }, (_, i) => e(i + 1, 0, `M${i}`, `/m${i}/`)));
+  assert.equal(many.items.length, 30); assert.equal(many.skipped, 50);
+  assert.deepEqual(buildMenu([e(1, 0, "x".repeat(200), "/x/")]).items[0].label.length, 60);
 });

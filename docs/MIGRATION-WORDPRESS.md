@@ -32,6 +32,15 @@ L'ancien site doit rester en ligne pendant l'import : les images sont téléchar
 | Articles épinglés (« mis en avant ») | Épinglés (`pinned`) |
 | Commentaires fermés (`comment_status`) | `comments: off` |
 
+## Le menu du site
+
+Si l'export contient un menu (Apparence → Menus), l'écran d'import propose de le **reprendre**. Choisissez le menu voulu : il remplace le menu actuel du site, et l'ancien est conservé dans `config/menu.avant-wordpress.json` (copiez-le en retour pour annuler).
+
+- Deux niveaux au plus (les sous-sous-menus sont aplatis dans le sous-menu), 30 entrées au plus.
+- Un lien vers une page ou un article n'est repris que si ce contenu est **publié** dans MD-CMS (importé ou déjà présent). Les brouillons, contenus protégés ou non importés sont écartés, et le nombre d'entrées écartées est indiqué dans le rapport.
+- Les liens vers l'ancien site deviennent des adresses relatives ; les liens externes sont gardés ; les liens vides ou `#` et toute adresse que le menu de MD-CMS refuserait (`javascript:`…) sont écartés. Une catégorie ou une étiquette renvoie vers la page Tags.
+- Par défaut, le menu actuel n'est pas touché.
+
 ## Conversion HTML → Markdown
 
 Gérés : blocs Gutenberg (image, galerie, citation, colonnes, boutons, fichier, liste, tableau, code, détails, embed…) comme contenu classique, **images en chargement différé** (`data-src`, `data-lazy-src`, `srcset`), images du CDN WordPress, fins de ligne Windows ; titres, paragraphes, gras, italique, barré, surligné, liens, images, listes (imbriquées), citations, code (langage détecté : `language-xxx`, `brush: xxx`), tableaux, séparateurs, vidéos YouTube/Vimeo (placées sur leur ligne, donc rendues en lien), marqueur « Lire la suite » (`<!--more-->`), contenu classique sans balises `<p>` (les lignes vides séparent les paragraphes).
