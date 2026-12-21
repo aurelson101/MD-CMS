@@ -61,7 +61,7 @@ const head = () => ({
   "content-security-policy": csp(),
   "x-content-type-options": "nosniff", "referrer-policy": "same-origin", "x-frame-options": "DENY", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow, noarchive",
   "cross-origin-opener-policy": "same-origin", "cross-origin-resource-policy": "same-origin", "cross-origin-embedder-policy": "require-corp",
-  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 });
 const send = (res, status, body, extra = {}) => { res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...head(), ...extra }); res.end(body); };
 const redirect = (res, to, extra = {}) => { res.writeHead(303, { location: to, ...head(), ...extra }); res.end(); };

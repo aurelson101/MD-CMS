@@ -90,6 +90,10 @@ header { display: flex; gap: 1rem; align-items: center; }
 
 Un thème sans `layout.html` (style seul) garde la structure de Classic.
 
+## Classes CSS : préfixez les vôtres
+
+Le CSS de base du site est chargé **avant** celui du thème et donne déjà un sens à beaucoup de noms de classe (`.more` est le lien « Lire la suite », `.card`, `.post`, `.widget`, `.menu`, `.tag`…). Le validateur ne peut pas le détecter : un conteneur que vous appelleriez `.more` hériterait de ses styles (c'est arrivé en écrivant Aérien : filet parasite et police monospace héritée). Donnez à vos propres conteneurs un nom que le site n'utilise pas (`extras`, ou mieux un préfixe de thème : `aerien-extras`), et testez avec **Prévisualiser**. Pour modifier un élément existant, surchargez sa classe dans `style.css` plutôt que d'en réutiliser le nom pour autre chose.
+
 ## Prévisualiser avant d'activer
 
 Le bouton **Prévisualiser** d'un thème génère votre site avec ce thème **dans un dossier à part** (`data/theme-preview/<id>/`) et l'affiche sous `/admin/themes/preview/<id>/`, avec un bandeau « rien n'est publié ». Le site public n'est pas touché : pas de bascule, pas de nouvelle version publiée. La génération prend quelques secondes (autant que la publication, sans copier les médias).
