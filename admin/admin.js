@@ -778,6 +778,7 @@ for (const f of document.querySelectorAll("form.nl-send")) {
       if (e.key === "ArrowDown" && links.length) { e.preventDefault(); cur = (cur + 1) % links.length; mark(); links[cur].scrollIntoView({ block: "nearest" }); }
       else if (e.key === "ArrowUp" && links.length) { e.preventDefault(); cur = (cur - 1 + links.length) % links.length; mark(); links[cur].scrollIntoView({ block: "nearest" }); }
       else if (e.key === "Enter" && links[cur]) { e.preventDefault(); location.href = links[cur].href; }
+      else if (e.key === "Escape") { e.preventDefault(); dlg.close(); }          // un champ de recherche efface son texte au premier Échap : on ferme directement la boîte
     });
     dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
   }

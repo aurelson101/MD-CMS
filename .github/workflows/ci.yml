@@ -32,6 +32,7 @@ jobs:
         env:
           TEST_PG_URL: postgres://postgres:test@127.0.0.1:5432/test_mdcms
           TEST_MYSQL_URL: mysql://root:test@127.0.0.1:3306/test_mdcms
+          MDCMS_REQUIRE_BROWSER: "1"                       # le test navigateur (Chrome, préinstallé sur ubuntu-latest) ne doit jamais être sauté en silence
   audit:
     runs-on: ubuntu-latest
     steps:

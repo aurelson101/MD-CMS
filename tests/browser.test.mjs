@@ -1,0 +1,192 @@
+// Test navigateur : l'administration pilotée par un vrai Chromium (clics, clavier, mobile, import d'un thème, aperçu).
+// Les autres tests vérifient les réponses du serveur ; celui-ci vérifie ce que voit et fait un humain : barre latérale repliable et tiroir mobile, accordéon,
+// recherche Ctrl+K, activation d'un plugin, import / aperçu / activation / suppression d'un thème, et surtout l'absence d'erreur JavaScript ou de violation de CSP.
+// Il utilise playwright-core (dépendance de développement, sans téléchargement) avec un navigateur déjà installé : Chrome, Chromium ou Brave.
+// MDCMS_BROWSER=/chemin/du/navigateur pour en choisir un ; sans navigateur, le test est sauté (il tourne dans le CI, où Chrome est installé).
+import test, { describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, mkdirSync, existsSync, symlinkSync, rmSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn, execFileSync } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
+import { createServer } from "node:net";
+import { writeZip } from "../server/zip.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const CANDIDATES = [process.env.MDCMS_BROWSER, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"].filter(Boolean);
+const exe = CANDIDATES.find((p) => existsSync(p));
+let chromium = null; try { ({ chromium } = await import("playwright-core")); } catch { /* dépendance de développement absente */ }
+if (process.env.MDCMS_REQUIRE_BROWSER && (!exe || !chromium)) throw new Error("MDCMS_REQUIRE_BROWSER : navigateur ou playwright-core introuvable (le test navigateur ne doit pas être sauté ici)");
+const skip = !exe ? "aucun navigateur (Chrome, Chromium, Brave) trouvé : définissez MDCMS_BROWSER" : !chromium ? "playwright-core absent (npm ci)" : false;
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const THEME_ZIP = writeZip(Object.entries({
+  "theme.json": JSON.stringify({ id: "sobre", name: "Sobre", version: "1.0.0", author: "Test", description: "Thème de test du navigateur." }),
+  "layout.html": '<div class="wrap"><header><a href="/" class="brand">{{site.title}}</a></header>{{{nav}}}<main id="main">{{{content}}}</main>{{{footer}}}</div>',
+  "style.css": "body{max-width:40rem;margin:auto;background:url(assets/fond.png)}", "assets/fond.png": PNG,
+}).map(([name, data]) => ({ name, data: Buffer.from(data) })));
+
+const EXPECTED_404 = new Set(["/admin/migration", "/favicon.svg", "/favicon.ico"]);   // plugin désactivé : fermé volontairement ; les favicons sont servis par nginx (dist), pas par le serveur d'administration
+
+describe("Navigateur : administration", { skip }, () => {
+  let copy, child, site, browser, ctx, db, errors = [];
+  const watch = (page) => {                                                      // toute erreur JavaScript, violation de CSP ou ressource introuvable fait échouer le test
+    page.on("pageerror", (e) => errors.push(`pageerror ${page.url()} : ${e.message}`));
+    page.on("console", (m) => { if (m.type() === "error" && !/^Failed to load resource/.test(m.text())) errors.push(`console ${page.url()} : ${m.text()}`); });
+    page.on("response", (r) => {
+      if (process.env.BROWSER_DEBUG) console.log("  ·", r.status(), r.request().method(), r.url().replace(site, ""));
+      const u = r.url().replace(site, ""); if (r.status() >= 400 && !EXPECTED_404.has(u)) errors.push(`HTTP ${r.status()} ${u}`);
+    });
+    page.on("dialog", (d) => d.accept());                                        // « Activer ce thème ? », « Supprimer ? »
+  };
+  const open = async (path, { width = 1280, height = 800 } = {}) => {
+    const page = await ctx.newPage(); await page.setViewportSize({ width, height }); watch(page);
+    const r = await page.goto(site + path); return { page, status: r.status() };
+  };
+
+  before(async () => {
+    copy = realpathSync(mkdtempSync(join(tmpdir(), "mdcms-browser-")));
+    cpSync(ROOT, copy, { recursive: true, filter: (s) => !/[\\/](node_modules|\.git|\.github|data|dist|releases|\.env[^\\/]*|\.admin-initial[^\\/]*)$/.test(s) });
+    symlinkSync(join(ROOT, "node_modules"), join(copy, "node_modules")); mkdirSync(join(copy, "data"), { recursive: true });
+    rmSync(join(copy, "config", "plugins.json"), { force: true }); rmSync(join(copy, "config", "theme.json"), { force: true });
+    const env = { ...process.env, DATA_DIR: join(copy, "data"), APP_KEY: randomBytes(32).toString("hex"), SMTP_USER: "", SMTP_TOKEN: "", DATABASE_URL: "" };
+    execFileSync(process.execPath, ["--no-warnings", join(copy, "build.mjs")], { cwd: copy, env, stdio: "ignore" });       // site généré : favicon, pages publiques
+    const port = await new Promise((r) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+    site = `http://127.0.0.1:${port}`;
+    child = spawn(process.execPath, ["--no-warnings", join(copy, "server", "server.mjs")], { cwd: copy, env: { ...env, PORT: String(port), SITE_URL: site } }); let log = "";
+    child.stdout.on("data", (d) => (log += d)); child.stderr.on("data", (d) => (log += d));
+    for (let i = 0; i < 100 && !/en écoute/.test(log); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.match(log, /en écoute/, log);
+    process.env.DATA_DIR = env.DATA_DIR; process.env.APP_KEY = env.APP_KEY; const { openDb } = await import("../server/db.mjs"), A = await import("../server/auth.mjs"); db = await openDb();
+    // Un vrai administrateur (mot de passe + TOTP) : la connexion se fait par le formulaire, comme pour un humain
+    const pw = "Navigateur-Test-2026-xK9!", secret = A.newTotpSecret(), now = Math.floor(Date.now() / 1000);
+    await db.run("INSERT INTO users (email, name, pw_hash, must_change, totp_enabled, totp_secret, recovery, created_at, role) VALUES (?, ?, ?, 0, 1, ?, '[]', ?, 'admin')", "admin@example.com", "admin", await A.hashPassword(pw), A.encrypt(secret), now);
+    const code = () => { const k = A.b32decode(secret), buf = Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000))); const h = createHmac("sha1", k).update(buf).digest(), o = h[19] & 15; return String((((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1_000_000).padStart(6, "0"); };
+    browser = await chromium.launch({ executablePath: exe, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    ctx = await browser.newContext({ locale: "fr-FR" });
+    const page = await ctx.newPage(); watch(page);
+    await page.goto(site + "/admin/login"); await page.fill('input[name="email"]', "admin@example.com"); await page.fill('input[name="password"]', pw); await page.click("form.card button.btn");
+    await page.waitForSelector('input[name="code"]'); await page.fill('input[name="code"]', code()); await page.press('input[name="code"]', "Enter");
+    await page.waitForURL((u) => !/\/admin\/(login|mfa)/.test(u.pathname), { timeout: 15000 }); await page.close();
+  });
+  after(async () => {
+    try { await browser?.close(); } catch { /* déjà fermé */ }
+    child?.kill("SIGTERM"); try { await db?.close(); } catch { /* déjà fermée */ }
+    rmSync(copy, { recursive: true, force: true });
+  });
+
+  test("session et page d'administration : chargement sans erreur", async () => {
+    const { page, status } = await open("/admin/extensions");
+    assert.equal(status, 200); assert.match(await page.title(), /Extensions/); assert.ok(await page.locator("#side").isVisible());
+    assert.match(await page.locator(".crumb").innerText(), /Extensions/, "fil d'Ariane");
+    await page.close();
+  });
+
+  test("barre latérale (bureau) : réduire, mémoriser après rechargement, développer ; un seul groupe ouvert à la fois", async () => {
+    const { page } = await open("/admin/extensions"), root = page.locator("html");
+    assert.equal(await root.evaluate((e) => e.classList.contains("side-c")), false);
+    await page.click("#side-collapse");
+    assert.equal(await root.evaluate((e) => e.classList.contains("side-c")), true); assert.equal(await page.getAttribute("#side-collapse", "aria-pressed"), "true");
+    assert.equal(await page.evaluate(() => localStorage.getItem("adm-side")), "c");
+    const narrow = (await page.locator("#side").boundingBox()).width; assert.ok(narrow < 120, `barre réduite aux icônes (${narrow}px)`);
+    await page.reload({ waitUntil: "domcontentloaded" });                         // sideinit.js applique le choix avant le rendu : pas de clignotement
+    assert.equal(await root.evaluate((e) => e.classList.contains("side-c")), true, "choix conservé");
+    await page.click("#side-collapse");
+    assert.equal(await root.evaluate((e) => e.classList.contains("side-c")), false); assert.equal(await page.evaluate(() => localStorage.getItem("adm-side")), "e");
+    assert.ok((await page.locator("#side").boundingBox()).width > 180, "barre développée");
+    const groups = page.locator("#side details.m-grp"), n = await groups.count(); assert.ok(n >= 3, `${n} groupes`);
+    await groups.nth(0).locator("summary").click(); await groups.nth(1).locator("summary").click();
+    await page.waitForFunction(() => document.querySelectorAll("#side details.m-grp[open]").length === 1);   // l'événement « toggle » est asynchrone
+    assert.equal(await page.locator("#side details.m-grp[open]").count(), 1, "ouvrir un groupe referme les autres");
+    assert.ok(await page.locator('#side a[aria-current="page"]').count() >= 1, "la page courante est marquée");
+    await page.close();
+  });
+
+  test("mobile : le menu devient un tiroir (bouton, Échap, voile) et la page ne déborde pas", async () => {
+    const { page } = await open("/admin/themes", { width: 390, height: 800 });
+    const x = async () => (await page.locator("#side").boundingBox()).x + (await page.locator("#side").boundingBox()).width;
+    assert.ok(await x() <= 1, "menu hors écran au départ"); assert.ok(await page.locator("#side-open").isVisible());
+    await page.click("#side-open");
+    assert.equal(await page.getAttribute("#side-open", "aria-expanded"), "true"); assert.ok(await page.locator("#scrim").isVisible()); await page.waitForFunction(() => document.getElementById("side").getBoundingClientRect().right > 100); assert.ok(await x() > 100, "tiroir ouvert");
+    await page.keyboard.press("Escape"); await page.waitForFunction(() => document.getElementById("side").getBoundingClientRect().right <= 1);
+    assert.equal(await page.getAttribute("#side-open", "aria-expanded"), "false"); assert.ok(await x() <= 1, "fermé par Échap");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "side-open", "le focus revient au bouton");
+    await page.click("#side-open"); await page.mouse.click(380, 400);            // clic sur le voile, à droite du tiroir
+    assert.equal(await page.getAttribute("#side-open", "aria-expanded"), "false", "fermé par le voile");
+    const over = await page.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => !e.closest("#side, dialog, .scrim") && e.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 6).map((e) => `${e.tagName.toLowerCase()}${e.className ? "." + String(e.className).split(" ")[0] : ""}→${Math.round(e.getBoundingClientRect().right)}px`));
+    assert.deepEqual(over, [], "aucun élément ne dépasse de l'écran (390 px)");
+    await page.close();
+  });
+
+  test("recherche globale : Ctrl+K ouvre la boîte, la saisie affiche des résultats, Échap ferme", async () => {
+    const { page } = await open("/admin");
+    await page.keyboard.press("Control+k");
+    assert.ok(await page.locator("#cmdk[open]").count(), "boîte ouverte"); assert.ok(await page.locator("#cmdk-q").evaluate((e) => document.activeElement === e), "saisie active");
+    await page.fill("#cmdk-q", "thème");
+    await page.waitForFunction(() => document.querySelectorAll("#cmdk-res [role=option], #cmdk-res a").length > 0, null, { timeout: 5000 });
+    assert.match(await page.locator("#cmdk-res").innerText(), /Thèmes/i);
+    await page.keyboard.press("Escape"); assert.equal(await page.locator("#cmdk[open]").count(), 0);
+    await page.close();
+  });
+
+  test("plugin Import WordPress : inactif au départ, l'activer ajoute la rubrique au menu, le désactiver la retire", async () => {
+    const { page } = await open("/admin/extensions");
+    assert.equal(await page.locator('#side a[href="/admin/migration"]').count(), 0, "pas de rubrique tant que le plugin est inactif");
+    const card = page.locator(".plugin", { hasText: "Import WordPress" }); assert.match(await card.locator(".pill").innerText(), /Inactif/);
+    assert.ok(await page.locator("button[disabled]", { hasText: "Importer un plugin" }).count(), "import de plugins tiers fermé");
+    await card.getByRole("button", { name: "Activer" }).click(); await page.waitForURL(/\/admin\/extensions/);
+    assert.match(await page.locator(".plugin", { hasText: "Import WordPress" }).locator(".pill").innerText(), /Actif/);
+    assert.equal(await page.locator('#side a[href="/admin/migration"]').count(), 1, "rubrique ajoutée");
+    await page.locator(".plugin", { hasText: "Import WordPress" }).getByRole("link", { name: "Ouvrir" }).click(); await page.waitForURL(/\/admin\/migration/);
+    assert.ok(await page.locator("h1", { hasText: /WordPress/ }).isVisible(), "la page de migration s'affiche"); assert.ok(await page.locator("#wp-file, input[type=file]").count(), "formulaire d'envoi");
+    await page.goto(site + "/admin/extensions");
+    await page.locator(".plugin", { hasText: "Import WordPress" }).getByRole("button", { name: "Désactiver" }).click(); await page.waitForURL(/\/admin\/extensions/);
+    assert.equal(await page.locator('#side a[href="/admin/migration"]').count(), 0, "rubrique retirée");
+    assert.equal((await page.goto(site + "/admin/migration")).status(), 404, "adresse fermée");
+    await page.close();
+  });
+
+  test("thèmes : importer une archive depuis le formulaire, prévisualiser (style appliqué), activer, revenir à Classic, supprimer", async () => {
+    const { page } = await open("/admin/themes"), card = (n) => page.locator(".theme", { hasText: n });
+    assert.match(await card("Classic").innerText(), /Actif/); assert.ok(await card("Classic").locator("img.shot").count(), "aperçu de Classic");
+    await page.setInputFiles("#theme-file", { name: "sobre.zip", mimeType: "application/zip", buffer: THEME_ZIP }); await page.click("#theme-go");
+    await page.waitForSelector(".theme:has-text('Sobre')", { timeout: 15000 });
+    assert.doesNotMatch(await card("Sobre").innerText(), /Actif/, "importé mais pas activé");
+    await card("Sobre").getByRole("button", { name: "Prévisualiser" }).click(); await page.waitForURL(/\/admin\/themes\/preview\/sobre\//, { timeout: 60000 });
+    assert.match(await page.locator("body").innerText(), /Aperçu du thème sobre — rien n'est publié/);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).maxWidth), "640px", "la feuille de style du thème est appliquée dans le navigateur");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundImage.includes("assets/fond.png")), true, "l'image du thème est référencée");
+    await page.getByRole("link", { name: /Retour aux thèmes/ }).click(); await page.waitForURL(/\/admin\/themes$/);
+    await card("Sobre").getByRole("button", { name: "Activer" }).click();
+    await page.waitForFunction(() => /Sobre[\s\S]{0,200}Actif/.test(document.querySelector(".themes")?.innerText || ""), null, { timeout: 90000 });
+    assert.match(await card("Sobre").innerText(), /Actif/); assert.doesNotMatch(await card("Classic").innerText(), /Actif/);
+    assert.equal(await card("Sobre").getByRole("button", { name: "Supprimer" }).count(), 0, "un thème actif ne se supprime pas");
+    await card("Classic").getByRole("button", { name: "Activer" }).click();
+    await page.waitForFunction(() => /Classic[\s\S]{0,200}Actif/.test(document.querySelector(".themes")?.innerText || ""), null, { timeout: 90000 });
+    await card("Sobre").getByRole("button", { name: "Supprimer" }).click();
+    await page.waitForFunction(() => !/Sobre/.test(document.querySelector(".themes")?.innerText || ""), null, { timeout: 15000 });
+    assert.equal(await card("Classic").count(), 1);
+    await page.close();
+  });
+
+  test("visite de chaque rubrique du menu (plugin WordPress actif) : page affichée, aucune erreur de console ni violation de CSP", async () => {
+    let { page } = await open("/admin/extensions");
+    await page.locator(".plugin", { hasText: "Import WordPress" }).getByRole("button", { name: "Activer" }).click(); await page.waitForSelector('#side a[href="/admin/migration"]', { state: "attached" });   // dans un groupe replié : présent, pas visible
+    const hrefs = [...new Set(await page.locator("#side a[href^='/admin/']").evaluateAll((a) => a.map((x) => x.getAttribute("href"))))].filter((h) => !/\/(logout|publish)$/.test(h));
+    assert.ok(hrefs.length >= 15, `${hrefs.length} rubriques dans le menu`);
+    for (const h of hrefs) {
+      const r = await page.goto(site + h); assert.equal(r.status(), 200, h);
+      assert.ok(await page.locator("main h1, main h2").first().isVisible(), `${h} : un titre s'affiche`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${h} : pas de défilement horizontal à 1280 px`);
+    }
+    await page.goto(site + "/admin/extensions"); await page.locator(".plugin", { hasText: "Import WordPress" }).getByRole("button", { name: "Désactiver" }).click(); await page.waitForSelector(".plugin:has-text('Import WordPress') .pill:has-text('Inactif')");
+    await page.close();
+  });
+
+  test("aucune erreur JavaScript, violation de CSP ni ressource introuvable pendant tous ces parcours", () => {
+    assert.deepEqual(errors, []);
+  });
+});

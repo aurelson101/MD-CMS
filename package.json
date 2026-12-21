@@ -37,6 +37,9 @@
     "qrcode-generator": "2.0.4",
     "sharp": "0.35.6"
   },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  },
   "peerDependencies": {
     "mysql2": "^3.9.0",
     "pg": "^8.11.0"

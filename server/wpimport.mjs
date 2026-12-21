@@ -256,7 +256,7 @@ export function createWpImport(D) {
 <label hidden>Reprendre un menu WordPress<select name="menu" id="wp-menu"><option value="">Ne pas toucher au menu actuel</option></select><small class="muted">Remplace le menu du site (l'ancien est gardé dans config/menu.avant-wordpress.json). Seuls les contenus importés ou déjà présents sont repris.</small></label>
 <label>Si une adresse existe déjà dans le blog<select name="onConflict"><option value="skip">Ne pas toucher à l'existant (recommandé)</option><option value="rename">Importer sous une adresse voisine (…-2)</option><option value="replace">Remplacer (l'ancienne version reste dans l'historique)</option></select></label>
 <p><button class="btn" id="wp-go" type="submit">Lancer l'import</button> <button class="btn ghost" id="wp-clear" type="button">Effacer le fichier envoyé</button></p></form></div>
-<div class="card tight" id="wp-job" hidden aria-live="polite"><h2>Avancement</h2><p id="wp-phase"></p><progress id="wp-bar" max="100" value="0" style="width:100%"></progress><div id="wp-report"></div>
+<div class="card tight" id="wp-job" hidden aria-live="polite"><h2>Avancement</h2><p id="wp-phase"></p><progress id="wp-bar" max="100" value="0"></progress><div id="wp-report"></div>
 <p><button class="btn ghost" id="wp-cancel" type="button" hidden>Annuler</button></p></div>`, { ...ctx, active: "migration" });
 
   // ---------- Routes ----------

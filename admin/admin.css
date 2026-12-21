@@ -415,7 +415,8 @@ a.m-btn[aria-current] { box-shadow: inset 3px 0 0 var(--accent); }
   .side-collapse { display: none; } .menu-toggle { display: inline-flex; padding: 0 .6rem; border-color: var(--line); } .side-foot { display: block; }
   .topbar { padding: 0 .6rem; gap: .5rem; } .m-btn { min-height: 2.9rem; } .sub a { min-height: 2.6rem; }
 }
-@media (max-width: 640px) { .crumb, .topbar .acts a, .topbar kbd { display: none; } }
+@media (max-width: 640px) { .crumb, .topbar .acts a, .topbar kbd { display: none; } .topbar .acts { gap: .25rem; } }
+#wp-bar { width: 100%; }
 @media (prefers-reduced-motion: reduce) { .side, .chev { transition: none; } }
 
 /* ---------- Extensions et thèmes ---------- */
