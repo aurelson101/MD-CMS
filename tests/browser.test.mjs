@@ -5,7 +5,7 @@
 // MDCMS_BROWSER=/chemin/du/navigateur pour en choisir un ; sans navigateur, le test est sauté (il tourne dans le CI, où Chrome est installé).
 import test, { describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, mkdirSync, existsSync, readFileSync, statSync, symlinkSync, rmSync, realpathSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, existsSync, readFileSync, writeFileSync, statSync, symlinkSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,8 +31,11 @@ const THEME_ZIP = writeZip(Object.entries({
 }).map(([name, data]) => ({ name, data: Buffer.from(data) })));
 
 const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".ico": "image/x-icon", ".xml": "application/xml", ".woff2": "font/woff2" };
-let pubOrigin = "";                                                           // origine du mini serveur du site public (test d'accessibilité)
+const within = (promise, ms, what) => { let t; return Promise.race([promise, new Promise((_, no) => { t = setTimeout(() => no(new Error(`délai dépassé (${ms} ms) : ${what}`)), ms); })]).finally(() => clearTimeout(t)); };
+let pubOrigin = "", publicSite = "", pub = null;                                                           // origine du mini serveur du site public (test d'accessibilité)
 const EXPECTED_404 = new Set(["/admin/migration", "/favicon.svg", "/favicon.ico"]);   // plugin désactivé : fermé volontairement ; les favicons sont servis par nginx (dist), pas par le serveur d'administration
+
+const T = (name, fn) => test(name, { timeout: 180_000 }, fn);
 
 describe("Navigateur : administration", { skip }, () => {
   let copy, child, site, browser, ctx, db, errors = [];
@@ -56,6 +59,7 @@ describe("Navigateur : administration", { skip }, () => {
     cpSync(ROOT, copy, { recursive: true, filter: (s) => !/[\\/](node_modules|\.git|\.github|data|dist|releases|\.env[^\\/]*|\.admin-initial[^\\/]*)$/.test(s) });
     symlinkSync(join(ROOT, "node_modules"), join(copy, "node_modules")); mkdirSync(join(copy, "data"), { recursive: true });
     rmSync(join(copy, "config", "plugins.json"), { force: true }); rmSync(join(copy, "config", "theme.json"), { force: true });
+    writeFileSync(join(copy, "posts", "article-piege.md"), '---\ntitle: Article piège pour les petits écrans\ndate: 2026-12-10\ndescription: Tableau large, ligne de code très longue, adresse sans espace, encadrés et citations.\ntags: test, mobile\n---\n\nUne adresse interminable : https://exemple.org/un/chemin/tres/tres/long/qui/ne/contient/aucun/espace/ni/point/de/coupure/possible/et/qui/devrait/rester/dans/la/page/sans/la/faire/deborder?parametre=valeur&autre=encore-une-valeur-longue\n\nUn mot immense : Supercalifragilisticexpialidocious_Supercalifragilisticexpialidocious_Supercalifragilisticexpialidocious\n\n## Tableau large\n\n| Colonne un | Colonne deux | Colonne trois | Colonne quatre | Colonne cinq | Colonne six | Colonne sept | Colonne huit |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| a1 a1 a1 a1 | b1 b1 b1 b1 | c1 c1 c1 c1 | d1 d1 d1 d1 | e1 e1 e1 e1 | f1 f1 f1 f1 | g1 g1 g1 g1 | h1 h1 h1 h1 |\n| a2 a2 a2 a2 | b2 b2 b2 b2 | c2 c2 c2 c2 | d2 d2 d2 d2 | e2 e2 e2 e2 | f2 f2 f2 f2 | g2 g2 g2 g2 | h2 h2 h2 h2 |\n\n## Code\n\n```bash\ncurl --silent --show-error --location --header "Authorization: Bearer 0123456789abcdef0123456789abcdef0123456789abcdef" --data \'{"cle":"valeur","autre":"encore"}\' https://exemple.org/api/v1/ressource/identifiant/long\n```\n\n## Encadrés et citation\n\n:::warning Attention\nUn encadré avec une adresse https://exemple.org/un/chemin/long/dans/un/encadre/sans/aucun/espace/possible/ici et du `code en ligne très très très long qui ne se coupe pas facilement`.\n:::\n\n> Une citation assez longue pour passer à la ligne plusieurs fois sur un écran de téléphone, avec un mot immense Supercalifragilisticexpialidocious_Supercalifragilisticexpialidocious_Supercalifragilisticexpialidocious.\n\n## Liste imbriquée\n\n- niveau un avec une adresse https://exemple.org/niveau/un/qui/est/vraiment/tres/tres/longue/pour/tester/le/retour/a/la/ligne/dans/une/liste\n  - niveau deux\n');            // contenu difficile pour les petits écrans
     const env = { ...process.env, DATA_DIR: join(copy, "data"), APP_KEY: randomBytes(32).toString("hex"), SMTP_USER: "", SMTP_TOKEN: "", DATABASE_URL: "" };
     execFileSync(process.execPath, ["--no-warnings", join(copy, "build.mjs")], { cwd: copy, env, stdio: "ignore" });       // site généré : favicon, pages publiques
     const port = await new Promise((r) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -69,6 +73,12 @@ describe("Navigateur : administration", { skip }, () => {
     const pw = "Navigateur-Test-2026-xK9!", secret = A.newTotpSecret(), now = Math.floor(Date.now() / 1000);
     await db.run("INSERT INTO users (email, name, pw_hash, must_change, totp_enabled, totp_secret, recovery, created_at, role) VALUES (?, ?, ?, 0, 1, ?, '[]', ?, 'admin')", "admin@example.com", "admin", await A.hashPassword(pw), A.encrypt(secret), now);
     const code = () => { const k = A.b32decode(secret), buf = Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000))); const h = createHmac("sha1", k).update(buf).digest(), o = h[19] & 15; return String((((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1_000_000).padStart(6, "0"); };
+    // Le site public est servi par nginx en production : un mini serveur statique sur le dossier généré le remplace ici
+    pub = createHttpServer((req, res) => {
+      let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.includes("..")) { res.writeHead(400); return res.end(); }
+      let f = join(copy, "dist", p); try { if (statSync(f).isDirectory()) f = join(f, "index.html"); res.writeHead(200, { "content-type": MIME[extname(f)] || "application/octet-stream" }); res.end(readFileSync(f)); } catch { res.writeHead(404); res.end("introuvable"); }
+    });
+    await new Promise((r) => pub.listen(0, "127.0.0.1", r)); publicSite = `http://127.0.0.1:${pub.address().port}`; pubOrigin = publicSite;
     browser = await chromium.launch({ executablePath: exe, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     ctx = await browser.newContext({ locale: "fr-FR" });
     const page = await ctx.newPage(); watch(page);
@@ -78,18 +88,19 @@ describe("Navigateur : administration", { skip }, () => {
   });
   after(async () => {
     try { await browser?.close(); } catch { /* déjà fermé */ }
+    pub?.close();
     child?.kill("SIGTERM"); try { await db?.close(); } catch { /* déjà fermée */ }
     rmSync(copy, { recursive: true, force: true });
   });
 
-  test("session et page d'administration : chargement sans erreur", async () => {
+  T("session et page d'administration : chargement sans erreur", async () => {
     const { page, status } = await open("/admin/extensions");
     assert.equal(status, 200); assert.match(await page.title(), /Extensions/); assert.ok(await page.locator("#side").isVisible());
     assert.match(await page.locator(".crumb").innerText(), /Extensions/, "fil d'Ariane");
     await page.close();
   });
 
-  test("barre latérale (bureau) : réduire, mémoriser après rechargement, développer ; un seul groupe ouvert à la fois", async () => {
+  T("barre latérale (bureau) : réduire, mémoriser après rechargement, développer ; un seul groupe ouvert à la fois", async () => {
     const { page } = await open("/admin/extensions"), root = page.locator("html");
     assert.equal(await root.evaluate((e) => e.classList.contains("side-c")), false);
     await page.click("#side-collapse");
@@ -109,7 +120,7 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close();
   });
 
-  test("mobile : le menu devient un tiroir (bouton, Échap, voile) et la page ne déborde pas", async () => {
+  T("mobile : le menu devient un tiroir (bouton, Échap, voile) et la page ne déborde pas", async () => {
     const { page } = await open("/admin/themes", { width: 390, height: 800 });
     const x = async () => (await page.locator("#side").boundingBox()).x + (await page.locator("#side").boundingBox()).width;
     assert.ok(await x() <= 1, "menu hors écran au départ"); assert.ok(await page.locator("#side-open").isVisible());
@@ -125,7 +136,7 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close();
   });
 
-  test("recherche globale : Ctrl+K ouvre la boîte, la saisie affiche des résultats, Échap ferme", async () => {
+  T("recherche globale : Ctrl+K ouvre la boîte, la saisie affiche des résultats, Échap ferme", async () => {
     const { page } = await open("/admin");
     await page.keyboard.press("Control+k");
     assert.ok(await page.locator("#cmdk[open]").count(), "boîte ouverte"); assert.ok(await page.locator("#cmdk-q").evaluate((e) => document.activeElement === e), "saisie active");
@@ -136,7 +147,7 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close();
   });
 
-  test("plugin Import WordPress : inactif au départ, l'activer ajoute la rubrique au menu, le désactiver la retire", async () => {
+  T("plugin Import WordPress : inactif au départ, l'activer ajoute la rubrique au menu, le désactiver la retire", async () => {
     const { page } = await open("/admin/extensions");
     assert.equal(await page.locator('#side a[href="/admin/migration"]').count(), 0, "pas de rubrique tant que le plugin est inactif");
     const card = page.locator(".plugin", { hasText: "Import WordPress" }); assert.match(await card.locator(".pill").innerText(), /Inactif/);
@@ -153,7 +164,7 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close();
   });
 
-  test("thèmes : importer une archive depuis le formulaire, prévisualiser (style appliqué), activer, revenir à Classic, supprimer", async () => {
+  T("thèmes : importer une archive depuis le formulaire, prévisualiser (style appliqué), activer, revenir à Classic, supprimer", async () => {
     const { page } = await open("/admin/themes"), card = (n) => page.locator(".theme", { hasText: n });
     assert.match(await card("Classic").innerText(), /Actif/); assert.ok(await card("Classic").locator("img.shot").count(), "aperçu de Classic");
     await page.setInputFiles("#theme-file", { name: "sobre.zip", mimeType: "application/zip", buffer: THEME_ZIP }); await page.click("#theme-go");
@@ -176,7 +187,7 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close();
   });
 
-  test("visite de chaque rubrique du menu (plugin WordPress actif) : page affichée, aucune erreur de console ni violation de CSP", async () => {
+  T("visite de chaque rubrique du menu (plugin WordPress actif) : page affichée, aucune erreur de console ni violation de CSP", async () => {
     let { page } = await open("/admin/extensions");
     await page.locator(".plugin", { hasText: "Import WordPress" }).getByRole("button", { name: "Activer" }).click(); await page.waitForSelector('#side a[href="/admin/migration"]', { state: "attached" });   // dans un groupe replié : présent, pas visible
     const hrefs = [...new Set(await page.locator("#side a[href^='/admin/']").evaluateAll((a) => a.map((x) => x.getAttribute("href"))))].filter((h) => !/\/(logout|publish)$/.test(h));
@@ -190,7 +201,7 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close();
   });
 
-  test("éditeur : un auteur crée un article (slug automatique, aperçu en direct, compteur), l'enregistre en brouillon, puis le publie ; la page publique est générée", async () => {
+  T("éditeur : un auteur crée un article (slug automatique, aperçu en direct, compteur), l'enregistre en brouillon, puis le publie ; la page publique est générée", async () => {
     const { page } = await open("/admin/posts/new");
     await page.fill("#title", "Mon premier article de test");
     assert.equal(await page.inputValue("#slug"), "mon-premier-article-de-test", "adresse générée depuis le titre");
@@ -214,33 +225,63 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close();
   });
 
-  test("accessibilité (axe-core, WCAG 2.1 AA) : administration et site public, thèmes sombre et clair — aucune violation", async () => {
+  T("accessibilité (axe-core, WCAG 2.1 AA) : administration et site public, thèmes sombre et clair — aucune violation", async () => {
     const axe = readFileSync(join(ROOT, "node_modules", "axe-core", "axe.min.js"), "utf8");
-    // Le site public est servi par nginx en production : un mini serveur statique sur le dossier généré le remplace ici
-    const pub = createHttpServer((req, res) => {
-      let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.includes("..")) { res.writeHead(400); return res.end(); }
-      let f = join(copy, "dist", p); try { if (statSync(f).isDirectory()) f = join(f, "index.html"); res.writeHead(200, { "content-type": MIME[extname(f)] || "application/octet-stream" }); res.end(readFileSync(f)); } catch { res.writeHead(404); res.end("introuvable"); }
-    });
-    await new Promise((r) => pub.listen(0, "127.0.0.1", r)); const publicSite = `http://127.0.0.1:${pub.address().port}`; pubOrigin = publicSite;
+
     const { page } = await open("/admin/extensions");
     const adminPages = [...new Set(await page.locator("#side a[href^='/admin/']").evaluateAll((a) => a.map((x) => x.getAttribute("href"))))].filter((h) => !/\/(logout|publish|migration)$/.test(h)).concat(["/admin/posts/new", "/admin/themes"]);
-    const publicPages = ["/", "/mon-premier-article-de-test/", "/archives/", "/tags/", "/tags/navigateur/", "/a-propos/", "/recherche/", "/404.html"].filter((h) => existsSync(join(copy, "dist", h.endsWith("/") ? h + "index.html" : h)));   // l'article existe si le test d'éditeur a tourné
+    const publicPages = ["/", "/mon-premier-article-de-test/", "/archives/", "/tags/", "/tags/navigateur/", "/article-piege/", "/tags/mobile/", "/a-propos/", "/recherche/", "/404.html"].filter((h) => existsSync(join(copy, "dist", h.endsWith("/") ? h + "index.html" : h)));   // l'article existe si le test d'éditeur a tourné
     const found = new Map(), note = (scheme, where, list) => { for (const v of list) { const k = `${scheme} ${v.id}`; if (!found.has(k)) found.set(k, { ...v, where: [] }); found.get(k).where.push(where); } };
     const scan = async () => {
-      await page.evaluate(axe);                                                  // injecté par le protocole du navigateur, hors CSP de la page (un eval dans la page serait refusé)
-      return page.evaluate(async () => (await axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] })).violations.map((v) => ({ id: v.id, impact: v.impact, ex: v.nodes[0].target.join(" "), html: v.nodes[0].html.slice(0, 100) })));
+      await within(page.evaluate(axe), 20000, `injection d'axe-core sur ${page.url()}`);   // injecté par le protocole du navigateur, hors CSP de la page (un eval dans la page serait refusé)
+      return within(page.evaluate(async () => (await axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] })).violations.map((v) => ({ id: v.id, impact: v.impact, ex: v.nodes[0].target.join(" "), html: v.nodes[0].html.slice(0, 100) }))), 40000, `analyse axe-core de ${page.url()}`);
     };
     try {
       for (const scheme of ["dark", "light"]) {
         await page.emulateMedia({ colorScheme: scheme });
-        for (const h of adminPages) { await page.goto(site + h); note(scheme, h, await scan()); }
-        for (const h of publicPages) { await page.goto(publicSite + h); note(scheme, "public " + h, await scan()); }
+        for (const h of adminPages) { await page.goto(site + h, { waitUntil: "domcontentloaded" }); note(scheme, h, await scan()); }
+        for (const h of publicPages) { await page.goto(publicSite + h, { waitUntil: "domcontentloaded" }); note(scheme, "public " + h, await scan()); }
       }
-    } finally { pub.close(); await page.close(); }
+    } finally { await page.close(); }
     assert.deepEqual([...found].map(([k, v]) => `${k} (${v.impact}) ${v.where.slice(0, 3).join(", ")} → ${v.ex} : ${v.html}`), [], "violations d'accessibilité");
   });
 
-  test("mobile (390 px) : aucune rubrique du menu ne déborde de l'écran", async () => {
+  T("site public sur téléphone (390 px) : aucune page ne déborde, même avec tableau large, code long, adresse et mot sans espace", async () => {
+    const { page } = await open("/admin/extensions", { width: 390, height: 800 });
+    const bad = [];
+    for (const h of ["/", "/article-piege/", "/mon-premier-article-de-test/", "/archives/", "/tags/", "/tags/mobile/", "/a-propos/", "/recherche/", "/404.html"].filter((x) => existsSync(join(copy, "dist", x.endsWith("/") ? x + "index.html" : x)))) {
+      await page.goto(publicSite + h);
+      const r = await page.evaluate(() => {
+        const W = window.innerWidth, scrolls = (e) => { for (let n = e.parentElement; n && n !== document.body; n = n.parentElement) { const o = getComputedStyle(n).overflowX; if (o === "auto" || o === "scroll" || o === "hidden") return true; } return false; };
+        const over = [...document.querySelectorAll("body *")].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.right > W + 1 && !scrolls(e); }).slice(0, 4).map((e) => `${e.tagName.toLowerCase()}${e.className ? "." + String(e.className).split(" ")[0] : ""}→${Math.round(e.getBoundingClientRect().right)}`);
+        return { over, scroll: document.documentElement.scrollWidth > W + 1, sw: document.documentElement.scrollWidth };
+      });
+      if (r.over.length || r.scroll) bad.push(`${h} : ${r.over.join(", ")} (scrollWidth ${r.sw})`);
+    }
+    await page.close(); assert.deepEqual(bad, [], "pages publiques qui débordent à 390 px");
+  });
+
+  T("clavier : la touche Tab parcourt les éléments dans un ordre logique et chacun montre un focus visible (administration et site public)", async () => {
+    const { page } = await open("/admin/themes");
+    const probe = () => page.evaluate(() => {
+      const e = document.activeElement; if (!e || e === document.body) return null;
+      const cs = getComputedStyle(e), b = e.getBoundingClientRect();
+      const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || (cs.boxShadow && cs.boxShadow !== "none");
+      return { tag: e.tagName.toLowerCase() + (e.id ? "#" + e.id : e.className ? "." + String(e.className).split(" ")[0] : ""), ring: Boolean(ring), visible: b.width > 0 && b.height > 0, hidden: e.closest("[hidden]") !== null, y: Math.round(b.top) };
+    });
+    const bad = [];
+    for (const [label, url] of [["admin", site + "/admin/themes"], ["public", publicSite + "/article-piege/"]]) {
+      await page.goto(url); await page.mouse.click(1, 1);                       // le focus part du haut de la page
+      for (let i = 0; i < 40; i++) {
+        await page.keyboard.press("Tab"); const f = await probe(); if (!f) continue;
+        if (f.hidden || !f.visible) bad.push(`${label} : ${f.tag} reçoit le focus sans être visible`);
+        else if (!f.ring) bad.push(`${label} : ${f.tag} n'a pas de contour de focus`);
+      }
+    }
+    await page.close(); assert.deepEqual([...new Set(bad)], [], "éléments sans focus visible");
+  });
+
+  T("mobile (390 px) : aucune rubrique du menu ne déborde de l'écran", async () => {
     const { page } = await open("/admin/extensions", { width: 390, height: 800 });
     const hrefs = [...new Set(await page.locator("#side a[href^='/admin/']").evaluateAll((a) => a.map((x) => x.getAttribute("href"))))].filter((h) => !/\/(logout|publish|migration)$/.test(h));
     const bad = [];
@@ -252,7 +293,7 @@ describe("Navigateur : administration", { skip }, () => {
     await page.close(); assert.deepEqual(bad, [], "pages qui débordent à 390 px");
   });
 
-  test("aucune erreur JavaScript, violation de CSP ni ressource introuvable pendant tous ces parcours", () => {
+  T("aucune erreur JavaScript, violation de CSP ni ressource introuvable pendant tous ces parcours", () => {
     assert.deepEqual(errors, []);
   });
 });
