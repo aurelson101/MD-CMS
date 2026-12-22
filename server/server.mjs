@@ -46,6 +46,7 @@ import { getBackup } from "../backup/config.mjs";
 import { tick as wafTick, writeConfig as wafWrite, alertFor as wafAlert } from "../waf/service.mjs";
 import { recordClick as affClick, cycle as affCycle, weeklyReport as affReport } from "../affiliate/service.mjs";
 
+const BK = () => plugins.isActive("backup");   // plugin Sauvegardes (actif par défaut) : désactivé, ni sauvegarde, ni alerte, ni rubrique
 const PORT = Number(process.env.PORT || 3100);
 const SITE_URL = process.env.SITE_URL || "https://blog.example.com";
 const SITE_ORIGIN = new URL(SITE_URL).origin;
@@ -1159,9 +1160,9 @@ async function handleDashboard(req, res) {
   const adm = s.user.role === "admin";
   if (adm && getSite().newsletter && !(process.env.SMTP_USER && process.env.SMTP_TOKEN)) add("bad", "La newsletter est activée mais le jeton SMTP n'est pas configuré", "/admin/emails");
   const bk = backupFiles()[0];
-  if (!adm) { /* sauvegardes et disque : réservés aux administrateurs */ } else if (!bk) add("bad", "Aucune sauvegarde trouvée", "/admin/system"); else if (Date.now() - bk.mtime > 36 * 3600_000) add("bad", "La dernière sauvegarde date de plus de 36 heures", "/admin/system");
-  { const g = gitBackupState(); if (adm && process.env.BACKUP_GIT_REMOTE && g.level === "bad") add("bad", "La sauvegarde Git a échoué ou est ancienne", "/admin/system"); }
-  { const r = remoteBackupState(); if (adm && r.level !== "ok") add(r.level, r.level === "bad" ? "Une copie de sauvegarde hors du serveur a échoué ou est ancienne" : "Aucune copie de vos sauvegardes hors du serveur", "/admin/sauvegardes/dest"); }
+  if (!BK()) { /* plugin Sauvegardes désactivé : aucune alerte */ } else if (!adm) { /* sauvegardes et disque : réservés aux administrateurs */ } else if (!bk) add("bad", "Aucune sauvegarde trouvée", "/admin/system"); else if (Date.now() - bk.mtime > 36 * 3600_000) add("bad", "La dernière sauvegarde date de plus de 36 heures", "/admin/system");
+  { const g = gitBackupState(); if (adm && BK() && process.env.BACKUP_GIT_REMOTE && g.level === "bad") add("bad", "La sauvegarde Git a échoué ou est ancienne", "/admin/system"); }
+  { const r = remoteBackupState(); if (adm && BK() && r.level !== "ok") add(r.level, r.level === "bad" ? "Une copie de sauvegarde hors du serveur a échoué ou est ancienne" : "Aucune copie de vos sauvegardes hors du serveur", "/admin/sauvegardes/dest"); }
   const di = diskInfo(); if (adm && di && di.free / di.total < 0.15) add("bad", `Espace disque faible : ${fmtBytes(di.free)} libres`, "/admin/system");
   const lint = readData("lint.json"), errs = (lint?.issues || []).filter((i) => i.level === "error").length;
   if (errs) add("warn", `${errs} erreur${errs > 1 ? "s" : ""} de qualité dans les contenus`, "/admin/quality");
@@ -1193,9 +1194,9 @@ async function handleSystem(req, res) {
   const s = await gate(req, res); if (!s) return;
   const checks = [], add = (level, label, detail) => checks.push({ level, label, detail });
   const bk = backupFiles(), last = bk[0];
-  add(!last ? "bad" : Date.now() - last.mtime > 36 * 3600_000 ? "bad" : "ok", "Sauvegarde quotidienne", last ? `Dernière sauvegarde : ${new Date(last.mtime).toLocaleString("fr-FR")}.` : "Aucune sauvegarde trouvée dans data/backups.");
-  { const g = gitBackupState(); add(g.level, g.label, g.detail); }
-  { const r = remoteBackupState(); add(r.level, r.label, r.detail); }
+  if (BK()) add(!last ? "bad" : Date.now() - last.mtime > 36 * 3600_000 ? "bad" : "ok", "Sauvegarde quotidienne", last ? `Dernière sauvegarde : ${new Date(last.mtime).toLocaleString("fr-FR")}.` : "Aucune sauvegarde trouvée dans data/backups.");
+  if (BK()) { const g = gitBackupState(); add(g.level, g.label, g.detail); }
+  if (BK()) { const r = remoteBackupState(); add(r.level, r.label, r.detail); }
   const di = diskInfo(); if (di) add(di.free / di.total < 0.1 ? "bad" : di.free / di.total < 0.2 ? "warn" : "ok", "Espace disque", `${fmtBytes(di.free)} libres sur ${fmtBytes(di.total)}.`);
   const cert = await certExpiry();
   if (cert) { const d = Math.floor((cert - Date.now()) / 86400_000); add(d < 7 ? "bad" : d < 21 ? "warn" : "ok", "Certificat HTTPS", `Expire dans ${d} jour${d > 1 ? "s" : ""} (${cert.toLocaleDateString("fr-FR")}). Le renouvellement est automatique.`); }
@@ -2237,7 +2238,10 @@ async function route(req, res) {
   if (path === "/admin/avatar") return handleProfile(req, res, "avatar-get");
   if (path === "/admin/widgets") return handleWidgets(req, res);
   if (path === "/admin/cache" || path.startsWith("/admin/cache/")) return edgeAdmin(req, res, path);
-  if (path === "/admin/sauvegardes" || path.startsWith("/admin/sauvegardes/")) return backupAdmin(req, res, path);
+  if (path === "/admin/sauvegardes" || path.startsWith("/admin/sauvegardes/")) {
+    if (!BK()) { const s = await gate(req, res); if (!s) return; return send(res, 404, V.simplePage("Plugin désactivé", "Les sauvegardes sont un plugin livré avec MD-CMS, actuellement désactivé : aucune sauvegarde n'est créée. Réactivez-le dans Extensions.", ["/admin/extensions", "Extensions"])); }
+    return backupAdmin(req, res, path);
+  }
   if (path === "/admin/securite" || path.startsWith("/admin/securite/")) return secAdmin(req, res, path);
   if (path === "/admin/langues" || path.startsWith("/admin/langues/")) return langAdmin(req, res, path);
   if (path === "/admin/extensions" || path === "/admin/themes" || path.startsWith("/admin/extensions/") || path.startsWith("/admin/themes/")) return ext.handle(req, res, path);
@@ -2328,9 +2332,9 @@ const alerted = new Set();
 async function healthAlerts() {
   const day = new Date().toISOString().slice(0, 10), problems = [];
   const bk = backupFiles()[0];
-  if (!bk || Date.now() - bk.mtime > 36 * 3600_000) problems.push(["backup", "La dernière sauvegarde du blog date de plus de 36 heures (ou n'existe pas)."]);
-  { const g = gitBackupState(); if (process.env.BACKUP_GIT_REMOTE && g.level === "bad") problems.push(["git", g.detail]); }
-  { const r = remoteBackupState(); if (r.level === "bad") problems.push(["remote-backup", `${r.label} : ${r.detail}`]); }
+  if (BK() && (!bk || Date.now() - bk.mtime > 36 * 3600_000)) problems.push(["backup", "La dernière sauvegarde du blog date de plus de 36 heures (ou n'existe pas)."]);
+  { const g = gitBackupState(); if (BK() && process.env.BACKUP_GIT_REMOTE && g.level === "bad") problems.push(["git", g.detail]); }
+  { const r = remoteBackupState(); if (BK() && r.level === "bad") problems.push(["remote-backup", `${r.label} : ${r.detail}`]); }
   const di = diskInfo(); if (di && di.free / di.total < 0.1) problems.push(["disk", `Il reste moins de 10 % d'espace disque (${fmtBytes(di.free)}).`]);
   const cert = await certExpiry(); if (cert && cert - Date.now() < 10 * 86400_000) problems.push(["cert", `Le certificat HTTPS expire le ${cert.toLocaleDateString("fr-FR")} : vérifiez le renouvellement automatique.`]);
   for (const [k, text] of problems) {
@@ -2368,6 +2372,7 @@ for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(asyn
 const alertedFile = join(DATA, "backup-alerted.txt");
 setInterval(() => {
   try {
+    if (!BK()) return;
     const st = backupStatus(); if (!st || st.ok || !getBackup().alertOnFailure) return;
     let last = ""; try { last = readFileSync(alertedFile, "utf8").trim(); } catch { /* jamais alerté */ }
     if (last === st.at) return;
@@ -2382,7 +2387,7 @@ setInterval(async () => {
 
 // Planification interne de la sauvegarde (hébergement mutualisé sans minuterie système) : une fois par jour après 3 h
 setInterval(() => {
-  try { if (!backupDue()) return; const c = spawn(process.execPath, ["--no-warnings", join(ROOT, "scripts", "backup.mjs")], { cwd: ROOT, detached: true, stdio: "ignore" }); c.unref(); } catch (e) { console.error("[backup-auto]", e.message); }
+  try { if (!BK() || !backupDue()) return; const c = spawn(process.execPath, ["--no-warnings", join(ROOT, "scripts", "backup.mjs")], { cwd: ROOT, detached: true, stdio: "ignore" }); c.unref(); } catch (e) { console.error("[backup-auto]", e.message); }
 }, 600_000).unref();
 
 // Traduction automatique : un passage toutes les 5 minutes (2 articles au plus, budget quotidien respecté) ; reconstruction si des traductions sont publiées

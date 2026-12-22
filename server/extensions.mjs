@@ -14,7 +14,7 @@ import { provideMenu } from "./menu.mjs";
 import { readZip, writeZip } from "./zip.mjs";
 
 const CORE = [["monetisation", "Monétisation", "Moteur d'affiliation (désactivé par défaut)"], ["waf", "Pare-feu (WAF)", "Règles nginx, détection et blocage"], ["cache", "Cache et CDN", "En-têtes, purge, Cloudflare / Bunny / Fastly"],
-  ["sauvegardes", "Sauvegardes", "Jeux locaux, destinations distantes chiffrées"], ["langues", "Langues", "Traductions et interface multilingue"]];
+  ["langues", "Langues", "Traductions et interface multilingue"]];
 
 // À appeler au démarrage et après chaque (dés)activation : le menu reflète les plugins actifs
 export const syncMenus = () => provideMenu(activeMenus());
@@ -57,7 +57,7 @@ export function createExtensions(D) {
 <div class="card"><h2>Plugins</h2><p class="muted">Les plugins ajoutent des fonctions à MD-CMS. Ceux-ci sont livrés avec le logiciel : ils sont désactivés tant que vous ne les activez pas, et ne chargent rien d'extérieur.</p>
 <ul class="plugins">${listPlugins().map((p) => `<li class="plugin${p.active ? " on" : ""}"><div class="plug-head"><strong>${esc(p.name)}</strong> <span class="muted">v${esc(p.version)} · ${esc(p.author)}</span> <span class="pill ${p.active ? "ok" : "warn"}">${p.active ? "Actif" : "Inactif"}</span></div>
 <p>${esc(p.description)}</p><details><summary>Ce que fait ce plugin</summary><ul>${p.does.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>
-<p class="row">${post(ctx, "/admin/extensions/toggle", { id: p.id, active: p.active ? "0" : "1" }, p.active ? "Désactiver" : "Activer", p.active ? "btn ghost sm" : "btn sm")}${p.active ? `<a class="btn ghost sm" href="/admin/${esc(p.area)}">Ouvrir</a>` : ""}${p.docs ? `<span class="muted">Documentation : <code>${esc(p.docs)}</code></span>` : ""}</p></li>`).join("")}</ul></div>
+<p class="row">${post(ctx, "/admin/extensions/toggle", { id: p.id, active: p.active ? "0" : "1" }, p.active ? "Désactiver" : "Activer", p.active ? "btn ghost sm" : "btn sm", p.active ? p.offConfirm || "" : "")}${p.active ? `<a class="btn ghost sm" href="/admin/${esc(p.area)}">Ouvrir</a>` : ""}${p.docs ? `<span class="muted">Documentation : <code>${esc(p.docs)}</code></span>` : ""}</p></li>`).join("")}</ul></div>
 <div class="card"><h2>Importer un plugin</h2><p class="muted">L'import de plugins tiers est <strong>désactivé</strong>. Un plugin est du code qui s'exécute avec les droits du serveur : il pourrait lire la base de données, les secrets et les sauvegardes. Tant qu'il n'existe pas de format signé et isolé, seuls les plugins livrés avec MD-CMS peuvent être activés. <a href="https://github.com/aurelson101/MD-CMS/blob/main/docs/EXTENSIONS.md">Pourquoi, et comment cela évoluera</a>.</p>
 <p><button class="btn" disabled aria-disabled="true">Importer un plugin (bientôt)</button></p></div>
 <div class="card"><h2>Modules du cœur</h2><p class="muted">Séparés du reste du code mais toujours présents : ils ne se désactivent pas ici.</p>

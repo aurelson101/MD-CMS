@@ -3,6 +3,9 @@
 // Le fichier .env (APP_KEY, SMTP) n'est PAS inclus : conservez-le dans votre gestionnaire de mots de passe.
 // Usage : node scripts/backup.mjs [--now] [--only=<id destination>]
 import { runAll } from "../backup/run.mjs";
+import { isActive } from "../lib/plugins.mjs";
+// Plugin Sauvegardes désactivé (Extensions) : rien n'est créé ni envoyé. --force pour passer outre en ligne de commande.
+if (!isActive("backup") && !process.argv.includes("--force")) { console.log("Plugin Sauvegardes désactivé : rien à faire."); process.exit(0); }
 const only = (process.argv.find((a) => a.startsWith("--only=")) || "").slice(7);
 const r = await runAll({ only, force: process.argv.includes("--now") });
 if (!r.ok) console.error("Sauvegarde en échec :", r.error || r.msg || JSON.stringify(Object.entries(r.targets || {}).filter(([, v]) => !v.ok)));

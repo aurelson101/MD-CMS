@@ -18,7 +18,7 @@ const flat = (m) => m.flatMap((g) => (g.items ? g.items.map((i) => i.area) : [g.
 
 test("Menu : l'administrateur voit tout, l'éditeur et le modérateur seulement leurs rubriques", () => {
   const admin = flat(menuModel({ active: "", can: can("admin") }));
-  for (const a of ["dashboard", "posts", "comments", "themes", "extensions", "transfer", "users", "settings", "waf", "sauvegardes", "audit"]) assert.ok(admin.includes(a), a);
+  for (const a of ["dashboard", "posts", "comments", "themes", "extensions", "transfer", "users", "settings", "waf", "audit"]) assert.ok(admin.includes(a), a);
   assert.ok(!admin.includes("migration"), "« Migration WordPress » n'apparaît que si le plugin est actif");
   const ed = flat(menuModel({ active: "", can: can("editor") })), mod = flat(menuModel({ active: "", can: can("moderator") }));
   assert.deepEqual(ed.filter((a) => !ROLE_AREAS.editor.has(a)), [], "l'éditeur ne voit aucune rubrique qui lui est refusée");

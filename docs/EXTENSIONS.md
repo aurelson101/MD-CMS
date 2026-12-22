@@ -8,12 +8,13 @@ Un plugin livré est du code du dépôt, relu et testé avec le reste de MD-CMS.
 
 | Plugin | Rôle | Par défaut |
 | --- | --- | --- |
+| **Sauvegardes** | Sauvegarde nocturne (base, contenu, secrets), copies chiffrées vers des destinations distantes, rétention, alertes, vérification de restauration : [guide](CACHE-BACKUP.md) | **Actif** |
 | **SEO & GEO** | Référencement type Yoast / Rank Math : panneau SEO et analyse dans l'éditeur, redirections 301/302/410 réelles, balisage, plan du site, `llms.txt`, robots d'IA : [guide](SEO.md) | **Actif** |
 | **Import WordPress** | Importe un export WordPress (articles, pages, images, commentaires, anciennes adresses) : [guide](MIGRATION-WORDPRESS.md) | Inactif |
 
 Activer ou désactiver un plugin est journalisé (`plugin_on`, `plugin_off`). Une fois l'import terminé, vous pouvez le désactiver : la fonction se referme, vos contenus importés restent.
 
-Les modules du cœur (monétisation, pare-feu WAF, cache et CDN, sauvegardes, langues) sont séparés du reste du code mais ne se désactivent pas depuis cette page.
+Les modules du cœur (monétisation, pare-feu WAF, cache et CDN, langues) sont séparés du reste du code mais ne se désactivent pas depuis cette page.
 
 ## Pourquoi l'import de plugins tiers est fermé
 

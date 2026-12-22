@@ -4,7 +4,8 @@ import { dumpDatabase, verifyDumpFile } from "../server/dbdump.mjs";
 import { dbConfig } from "../server/db.mjs";
 import { mkdirSync, chmodSync, readdirSync, rmSync, existsSync, statSync, readFileSync, writeFileSync, renameSync, openSync, closeSync, writeSync, constants } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, scryptSync, createCipheriv, createDecipheriv } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { sha256File, sha256FileAsync, encryptTo, decryptTo, fileSize } from "./crypto.mjs";
 import { join } from "node:path";
 import { ROOT, DATA } from "../lib/config.mjs";
 import { getBackup, patchBackup, DEFAULT_KEEP } from "./config.mjs";
@@ -16,7 +17,7 @@ const STATUS = join(DATA, "backup-status.json"), HISTORY = join(DATA, "backup-hi
 const NAME = /^(blog|content|extras|manifest)-(\d{4}-\d{2}-\d{2})\.(db|tar\.gz|json)$/;
 const readJson = (f, d) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return d; } };
 const writeJson = (f, o) => { writeFileSync(`${f}.tmp`, JSON.stringify(o)); renameSync(`${f}.tmp`, f); };
-const sha = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
+const sha = sha256File;   // par blocs : une sauvegarde de plusieurs Go ne charge pas la mémoire
 export const status = () => readJson(STATUS, null);
 // Planification interne (hébergement mutualisé : ni systemd ni accès au cron) : l'application lance elle-même la sauvegarde, une fois par jour après 3 h.
 export const selfScheduled = (cfg = getBackup()) => cfg.schedule === "app" || (cfg.schedule !== "external" && !existsSync("/run/systemd/system"));
@@ -73,19 +74,9 @@ export function createLocalSet(stamp = new Date().toISOString().slice(0, 10)) {
   return { date: stamp, files: [...files, man].map((f) => ({ name: f.split("/").pop(), path: f, size: statSync(f).size })) };
 }
 
-// Chiffrement AES-256-GCM (format BKP1, déchiffrable avec scripts/decrypt-backup.mjs). Les manifestes (noms, tailles, empreintes) restent en clair.
-export function encryptFile(file, pass) {
-  const size = statSync(file).size; if (size > 1.5e9) throw new Error("Fichier trop volumineux pour le chiffrement en mémoire (1,5 Go).");
-  mkdirSync(ENC, { recursive: true, mode: 0o700 });
-  const salt = randomBytes(16), iv = randomBytes(12), c = createCipheriv("aes-256-gcm", scryptSync(pass, salt, 32), iv), body = Buffer.concat([c.update(readFileSync(file)), c.final()]);
-  const out = join(ENC, file.split("/").pop() + ".enc"); writeFileSync(out, Buffer.concat([Buffer.from("BKP1"), salt, iv, c.getAuthTag(), body]), { mode: 0o600 });
-  return out;
-}
-export function decryptFile(inp, outp, pass) {
-  const b = readFileSync(inp); if (b.subarray(0, 4).toString() !== "BKP1") throw new Error("Format inconnu.");
-  const d = createDecipheriv("aes-256-gcm", scryptSync(pass, b.subarray(4, 20), 32), b.subarray(20, 32)); d.setAuthTag(b.subarray(32, 48));
-  try { writeFileSync(outp, Buffer.concat([d.update(b.subarray(48)), d.final()]), { mode: 0o600 }); } catch { throw new Error("Phrase de chiffrement incorrecte ou fichier altéré."); }
-}
+// Chiffrement AES-256-GCM (format BKP1, déchiffrable avec scripts/decrypt-backup.mjs), par blocs : plus de limite de taille. Les manifestes (noms, tailles, empreintes) restent en clair.
+export function encryptFile(file, pass) { return encryptTo(file, join(ENC, file.split("/").pop() + ".enc"), pass); }
+export const decryptFile = decryptTo;
 
 // Seuls les fichiers produits par ce moteur sont lus, comptés et supprimés sur une destination (le dossier peut contenir autre chose)
 export const isOurs = (n) => /^(blog|content|extras)-\d{4}-\d{2}-\d{2}\.(db|tar\.gz)\.enc$/.test(n) || /^manifest-\d{4}-\d{2}-\d{2}\.json$/.test(n);
@@ -97,7 +88,7 @@ export async function pushTarget(t, set, pass) {
     for (const f of set.files) if (!f.name.startsWith("manifest-")) encryptFile(f.path, pass);
     for (const f of set.files) await remotes.upload(t, f.name.startsWith("manifest-") ? f.path : join(ENC, f.name + ".enc"), remoteName(f.name));
     const listed = (await remotes.list(t)).filter((x) => isOurs(x.Name)), bad = [];
-    for (const f of set.files) { const want = f.name.startsWith("manifest-") ? statSync(f.path).size : statSync(join(ENC, f.name + ".enc")).size, got = listed.find((x) => x.Name === remoteName(f.name)); if (!got || got.Size !== want) bad.push(f.name); }
+    for (const f of set.files) { const want = f.name.startsWith("manifest-") ? statSync(f.path).size : fileSize(join(ENC, f.name + ".enc")), got = listed.find((x) => x.Name === remoteName(f.name)); if (!got || got.Size !== want) bad.push(f.name); }
     if (bad.length) throw new Error("Contrôle de taille échoué après envoi : " + bad.join(", "));
     const k = { ...DEFAULT_KEEP(), ...(t.keep || {}) }, dates = listed.map((x) => dateOf(x.Name)).filter(Boolean), { remove } = prune(dates, k);
     const del = listed.filter((x) => remove.includes(dateOf(x.Name))).map((x) => x.Name);
@@ -143,6 +134,11 @@ export async function verifyRestore(target) {
       const s = listLocal()[0]; if (!s) throw new Error("Aucune sauvegarde locale.");
       dbPath = join(DIR, `blog-${s.date}.db`); man = readJson(join(DIR, `manifest-${s.date}.json`), null);
       if (!existsSync(dbPath)) throw new Error("Fichier de base absent du dernier jeu.");
+      for (const f of man?.files || []) {                                        // tous les fichiers du jeu (contenu, secrets…), pas seulement la base
+        const p = join(DIR, f.name);
+        if (!existsSync(p)) throw new Error(`Fichier absent du dernier jeu : ${f.name}.`);
+        if (statSync(p).size !== f.size || (await sha256FileAsync(p)) !== f.sha256) throw new Error(`${f.name} : empreinte différente du manifeste (fichier altéré ou incomplet).`);
+      }
     } else {
       const pass = process.env.BACKUP_PASSPHRASE || ""; if (pass.length < 16) throw new Error("BACKUP_PASSPHRASE absente : impossible de déchiffrer.");
       const l = (await remotes.list(target)).map((x) => x.Name).filter(isOurs), dates = [...new Set(l.map(dateOf).filter(Boolean))].sort(), d = dates.at(-1); if (!d) throw new Error("Aucune sauvegarde sur la destination.");
@@ -150,7 +146,7 @@ export async function verifyRestore(target) {
       if (l.includes(`manifest-${d}.json`)) { await remotes.download(target, `manifest-${d}.json`, join(tmp, "m.json")); man = readJson(join(tmp, "m.json"), null); }
     }
     const want = man?.files?.find((f) => f.name.startsWith("blog-"))?.sha256;
-    if (want && want !== sha(dbPath)) throw new Error("Empreinte SHA-256 différente de celle du manifeste : fichier altéré ou incomplet.");
+    if (want && want !== (await sha256FileAsync(dbPath))) throw new Error("Empreinte SHA-256 différente de celle du manifeste : fichier altéré ou incomplet.");
     const v = verifyDumpFile(dbPath);   // fichier SQLite (integrity_check) ou export SQL de PostgreSQL / MySQL (fin de fichier, tables)
     if (!v.ok) throw new Error(v.kind === "sqlite" ? "integrity_check : " + v.integrity : "export SQL : " + v.detail);
     return { ok: true, msg: `Restauration vérifiée : base lisible (${v.tables} tables, ${v.kind === "sqlite" ? "integrity_check ok" : "export SQL complet"})${want ? ", empreinte conforme" : ", sans manifeste"}.`, date: man?.date };

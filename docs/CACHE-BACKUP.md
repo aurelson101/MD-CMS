@@ -34,6 +34,10 @@ Retour aux valeurs sûres : `sudo blog-edge-apply off`.
 
 ## Sauvegardes
 
+**Plugin « Sauvegardes »** ([Extensions](EXTENSIONS.md)), **actif par défaut** : désactivé, plus aucun jeu n'est créé ni envoyé (scripts `backup*.mjs` et planification interne s'arrêtent, la rubrique répond « 404 », les alertes « sauvegarde absente » disparaissent). Les jeux déjà présents restent sur le disque. Le bouton « Désactiver » demande confirmation. En ligne de commande, `--force` passe outre. Les autres modules du cœur (pare-feu, cache) ne sont pas concernés.
+
+**Chiffrement par blocs** : les fichiers sont chiffrés (AES-256-GCM, format `BKP1` inchangé : les anciennes sauvegardes restent lisibles) et leurs empreintes calculées par blocs de 4 Mo, sans limite de taille ni charge mémoire. `scripts/decrypt-backup.mjs` n'a besoin que de Node. **Vérifier la restauration** contrôle désormais l'empreinte de *tous* les fichiers du dernier jeu (contenu, secrets), pas seulement la base.
+
 Chaque nuit (~3 h 15, `md-cms-backup.timer`) : jeu `blog-DATE.db` (SQLite : copie cohérente + `integrity_check` ; PostgreSQL / MySQL : export SQL `pg_dump` / `mysqldump` vérifié, voir [BASE-DE-DONNEES.md](BASE-DE-DONNEES.md)), `content-DATE.tar.gz` (articles, pages, médias, réglages), `extras-DATE.tar.gz` (secrets chiffrés), `manifest-DATE.json` (SHA-256). Conservé **sur le disque** (`data/backups`), puis envoyé chiffré (AES-256-GCM, `BACKUP_PASSPHRASE` du `.env`, à conserver aussi hors du serveur) à chaque destination activée. Déchiffrement : `BACKUP_PASSPHRASE=… node scripts/decrypt-backup.mjs fichier.enc sortie`.
 
 | Destination | Remarques |

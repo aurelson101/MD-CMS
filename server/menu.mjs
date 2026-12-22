@@ -31,7 +31,7 @@ const BASE = [
   { id: "outils", label: "Outils", icon: "tool", items: [{ area: "transfer", label: "Export / import" }] },
   { id: "utilisateurs", label: "Utilisateurs", icon: "users", items: [{ area: "users", label: "Comptes" }, { area: "profile", label: "Mon profil" }] },
   { id: "reglages", label: "Réglages", icon: "cog", items: [{ area: "settings", label: "Général" }, { area: "langues", label: "Langues" }, { area: "monetisation", label: "Monétisation" }] },
-  { id: "securite", label: "Sécurité", icon: "shield", items: [{ area: "securite", label: "Accès et sécurité" }, { area: "waf", label: "Pare-feu (WAF)" }, { area: "cache", label: "Cache et CDN" }, { area: "sauvegardes", label: "Sauvegardes" }] },
+  { id: "securite", label: "Sécurité", icon: "shield", items: [{ area: "securite", label: "Accès et sécurité" }, { area: "waf", label: "Pare-feu (WAF)" }, { area: "cache", label: "Cache et CDN" }] },
   { id: "suivi", label: "Suivi", icon: "activity", items: [{ area: "stats", label: "Statistiques" }, { area: "system", label: "Système" }, { area: "audit", label: "Journal" }] },
 ];
 

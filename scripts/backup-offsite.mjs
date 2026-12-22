@@ -9,6 +9,9 @@ import { execFileSync } from "node:child_process";
 import { randomBytes, scryptSync, createCipheriv } from "node:crypto";
 import { join } from "node:path";
 import { DATA } from "../lib/config.mjs";
+import { isActive } from "../lib/plugins.mjs";
+// Plugin Sauvegardes désactivé (Extensions) : rien n'est créé ni envoyé. --force pour passer outre en ligne de commande.
+if (!isActive("backup") && !process.argv.includes("--force")) { console.log("Plugin Sauvegardes désactivé : rien à faire."); process.exit(0); }
 
 const remote = process.env.BACKUP_REMOTE || "", pass = process.env.BACKUP_PASSPHRASE || "";
 if (!/^[\w.-]+@[\w.-]+:\/[\w./-]+$/.test(remote)) { console.error("BACKUP_REMOTE absent ou invalide (attendu : utilisateur@serveur:/chemin)."); process.exit(2); }

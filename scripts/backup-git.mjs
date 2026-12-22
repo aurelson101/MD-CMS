@@ -17,6 +17,9 @@ import { randomBytes, scryptSync, createCipheriv, createHash } from "node:crypto
 import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { ROOT, DATA } from "../lib/config.mjs";
+import { isActive } from "../lib/plugins.mjs";
+// Plugin Sauvegardes désactivé (Extensions) : rien n'est créé ni envoyé. --force pour passer outre en ligne de commande.
+if (!isActive("backup") && !process.argv.includes("--force")) { console.log("Plugin Sauvegardes désactivé : rien à faire."); process.exit(0); }
 
 const statusFile = join(DATA, "git-backup-status.json");
 const writeStatus = (o) => { try { writeFileSync(statusFile, JSON.stringify({ at: new Date().toISOString(), ...o })); } catch { /* statut facultatif */ } };
