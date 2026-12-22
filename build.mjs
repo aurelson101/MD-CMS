@@ -559,7 +559,7 @@ function postPage(p, { path, preview = false, prev, next }) {
     head: (preview ? "" : hreflang(p.slug)) + seo({ title: M ? M.shortTitle : p.title, description: desc, path, type: "article", published: p.date, modified: postMod.get(p.slug), tags: p.tags, md: preview ? undefined : `/${p.slug}/index.md`, image: M?.image && hasMedia(M.image) ? M.image : hasMedia(p.image) ? p.image : p.slug, noindex: preview || Boolean(M?.noindex), nofollow: Boolean(M?.nofollow), ld: preview ? undefined : { "@context": "https://schema.org", "@graph": [
       { "@type": M?.type || "BlogPosting", headline: p.title, description: desc, datePublished: p.date, dateModified: postMod.get(p.slug) || p.date, inLanguage: SITE.lang, articleSection: p.tags[0] || undefined, timeRequired: `PT${Math.max(1, p.minutes || 1)}M`, isPartOf: { "@type": "Blog", name: SITE.title, url: `${SITE.url}/` }, keywords: p.tags.join(", ") || undefined, wordCount: p.text.split(" ").filter(Boolean).length, ...(ogUrl(p.image) ? { image: [`${SITE.url}${ogUrl(p.image)}`] } : {}), author: person, publisher: person, mainEntityOfPage: `${SITE.url}${path}`, url: `${SITE.url}${path}`, commentCount: commentCount(p.slug) },
       crumbLd(crumbs),
-      ...(SX.schema.faq && faqOf(p.body).length >= 2 ? [{ "@type": "FAQPage", mainEntity: faqOf(p.body).map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: q.a } })) }] : []),
+      ...(SX.schema.faq && (p.faq ??= faqOf(p.body)).length >= 2 ? [{ "@type": "FAQPage", mainEntity: p.faq.map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: q.a } })) }] : []),
     ] } }),
     body: `${preview ? `<p class="preview-banner" role="note">Version de relecture — ${p.draft ? "brouillon non publié" : p.scheduled ? `publication programmée le ${p.date}` : "article publié"}. Ne pas diffuser ce lien.</p>` : breadcrumb(crumbs)}${preview ? "" : langSwitch(p.slug, DEF)}<article class="post"><h1>${esc(p.title)}</h1>
 ${meta(p)}${updatesBox(p)}${staleNote(p)}
@@ -580,7 +580,7 @@ for (const [l, map] of TR) {
     const path = `/${l}/${slug}/`, orig = posts.find((x) => x.slug === slug), desc = t.description || t.excerpt || SITE.description, img = hasMedia(orig.image) ? orig.image : slug;
     write(`${l}/${slug}`, page({
       lang: l, title: `${t.title} — ${SITE.title}`, description: desc, path,
-      head: hreflang(slug) + seo({ title: t.title, description: desc, path, type: "article", published: orig.date, modified: postMod.get(slug), tags: orig.tags, image: img, locale: info.locale, ld: { "@context": "https://schema.org", "@type": "BlogPosting", headline: t.title, description: desc, datePublished: orig.date, dateModified: postMod.get(slug) || orig.date, inLanguage: l, isPartOf: { "@type": "Blog", name: SITE.title, url: `${SITE.url}/` }, keywords: orig.tags.join(", ") || undefined, author: person, publisher: person, mainEntityOfPage: `${SITE.url}${path}`, url: `${SITE.url}${path}`, translationOfWork: { "@type": "CreativeWork", url: `${SITE.url}/${slug}/`, inLanguage: DEF }, ...(ogUrl(img) ? { image: [`${SITE.url}${ogUrl(img)}`] } : {}) } }),
+      head: hreflang(slug) + seo({ title: t.title, description: desc, path, type: "article", published: orig.date, modified: postMod.get(slug), tags: orig.tags, image: img, locale: info.locale, noindex: SEOON && Boolean(orig.seo?.noindex), ld: { "@context": "https://schema.org", "@type": "BlogPosting", headline: t.title, description: desc, datePublished: orig.date, dateModified: postMod.get(slug) || orig.date, inLanguage: l, isPartOf: { "@type": "Blog", name: SITE.title, url: `${SITE.url}/` }, keywords: orig.tags.join(", ") || undefined, author: person, publisher: person, mainEntityOfPage: `${SITE.url}${path}`, url: `${SITE.url}${path}`, translationOfWork: { "@type": "CreativeWork", url: `${SITE.url}/${slug}/`, inLanguage: DEF }, ...(ogUrl(img) ? { image: [`${SITE.url}${ogUrl(img)}`] } : {}) } }),
       body: `${langSwitch(slug, l)}<article class="post"><h1>${esc(t.title)}</h1>
 <div class="meta"><time datetime="${orig.date}">${fmt(orig.date)}</time><span>${t.minutes} min de lecture</span></div>
 ${hasMedia(orig.image) ? `<figure class="hero${fpClass(orig)}">${coverHtml(orig.image, null, "(max-width: 1100px) 100vw, 800px", t.title).replace('loading="lazy"', 'loading="eager" fetchpriority="high"')}</figure>` : ""}
@@ -787,7 +787,7 @@ const latest = [...postMod.values()].sort().at(-1) || today;
 const totalPages = Math.max(1, Math.ceil(posts.length / PER_PAGE));
 const NOIDX = new Set(SEOON ? [
   ...(SX.noindex.archives ? ["/archives/"] : []), ...(SX.noindex.tags ? ["/tags/", ...tags.map((t) => `/tags/${t.slug}/`)] : []),
-  ...(SX.noindex.series ? ["/series/", ...SERIES.map(([n]) => `/series/${slugify(n)}/`)] : []), ...[...posts, ...pages].filter((x) => x.seo?.noindex).map((x) => `/${x.slug}/`)] : []);
+  ...(SX.noindex.series ? ["/series/", ...SERIES.map(([n]) => `/series/${slugify(n)}/`)] : []), ...[...posts, ...pages].filter((x) => x.seo?.noindex).flatMap((x) => [`/${x.slug}/`, ...[...TR].filter(([, m]) => m.has(x.slug)).map(([l]) => `/${l}/${x.slug}/`)])] : []);
 const urls = [
   ...Array.from({ length: totalPages }, (_, i) => [pageUrl("/", i + 1), latest]),
   ["/archives/", latest], ["/tags/", latest],
