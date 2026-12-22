@@ -33,8 +33,16 @@ pinned: true           # facultatif : épinglé en tête de l'accueil
 newsletter: auto       # facultatif : envoi aux abonnés à la publication
 comments: off          # facultatif : ferme les commentaires
 draft: true            # brouillon, non publié
+seo_keyword: mot clé   # plugin SEO & GEO (facultatif) : requête principale
+seo_title: Titre SEO   # titre de l'onglet et de Google (%title% %site% %sep%)
+seo_description: …     # méta description (sinon : description, puis extrait)
+seo_canonical: /autre/ # adresse canonique personnalisée
+seo_noindex: true      # exclu de Google, du plan du site et de llms.txt
+seo_type: TechArticle  # BlogPosting (défaut), TechArticle, NewsArticle, Article
 ---
 ```
+
+Les champs `seo_*` sont remplis par le panneau **SEO & GEO** de l'éditeur ; voir [SEO.md](SEO.md).
 
 Les pages (`pages/`) utilisent `title`, `order` (position) et `description`.
 

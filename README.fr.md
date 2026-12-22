@@ -25,12 +25,15 @@
 - Page **Qualité** : titres, textes alternatifs, liens internes cassés, avec correction en un clic.
 - Traduction anglaise assistée (Mistral, facultatif), relue avant publication.
 - **Thèmes** : Classic (actif) et Aérien (une colonne de lecture, empattements, clair ou sombre) livrés, aperçu avant activation, export, import d'autres thèmes (style et gabarits de page, vérifiés, sans code exécuté) ([guide](docs/THEMES.md)).
-- **Plugins livrés, activables** : **Import WordPress** (**bêta**) (articles, pages, images, commentaires, menu, descriptions SEO, anciennes adresses redirigées), désactivé par défaut, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
+- **Plugins livrés, activables** :
+  - **SEO & GEO** (actif par défaut, façon Yoast / Rank Math) : panneau SEO dans l'éditeur avec aperçu Google, requête principale et analyse en direct (référencement, lisibilité, moteurs IA), titre, méta description, canonique, `noindex` et type de balisage par contenu ; édition en lot ; **vraies redirections 301/302/307/308/410** (snippet nginx validé par un assistant root, `.htaccess` en mutualisé), détection des boucles, import et export CSV ; `llms.txt` et politique des robots d'IA ([guide](docs/SEO.md)).
+  - **Sauvegardes** (actif par défaut) : jeu nocturne (base, contenu, secrets chiffrés, manifeste SHA-256), copies AES-256-GCM vers SFTP, S3, WebDAV, Drive…, chiffrées par blocs de 4 Mo (sans limite de taille), rétention, alertes d'échec, vérification de restauration de chaque fichier ([guide](docs/CACHE-BACKUP.md)).
+  - **Import WordPress** (**bêta**) (articles, pages, images, commentaires, menu, descriptions SEO, anciennes adresses redirigées), désactivé par défaut, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
 
 **Lecteurs**
 - Thème clair/sombre, recherche locale tolérante aux fautes, mode hors ligne (service worker).
 - Commentaires modérés en fils, réactions, « cet article vous a aidé ? », newsletter à double confirmation avec choix des sujets.
-- RSS (global et par tag), JSON Feed, sitemap, `llms.txt`, JSON-LD, IndexNow.
+- RSS (global et par tag), JSON Feed, sitemap, `llms.txt` et versions Markdown pour les assistants IA, JSON-LD (types d'articles, FAQPage), IndexNow.
 - Mesure d'audience **sans cookie** ni adresse IP conservée.
 
 **Sécurité**
@@ -98,6 +101,7 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 | [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
 | [Extensions](docs/EXTENSIONS.md) | Plugins livrés (activer, désactiver), pourquoi les plugins tiers sont fermés |
 | [Thèmes](docs/THEMES.md) | Thèmes livrés, aperçu, importer et activer un thème : format, gabarits, sécurité |
+| [SEO & GEO](docs/SEO.md) | Plugin SEO : panneau et analyse dans l'éditeur, redirections (vrais codes HTTP), plan du site, robots.txt, `llms.txt`, robots d'IA |
 | [Migration WordPress](docs/MIGRATION-WORDPRESS.md) | Plugin Import WordPress : articles, images, commentaires, anciennes adresses |
 | [Architecture](docs/ARCHITECTURE.md) | Fonctionnement interne, données, flux de publication |
 | [WAF](docs/WAF.md) | Pare-feu applicatif nginx |
@@ -108,7 +112,7 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 ## Tests
 
 ```sh
-npm test                       # 106 tests, SQLite uniquement ; le test navigateur est sauté si aucun Chrome/Chromium/Brave n'est installé
+npm test                       # 125 tests, SQLite uniquement ; le test navigateur est sauté si aucun Chrome/Chromium/Brave n'est installé
 TEST_PG_URL=postgres://… TEST_MYSQL_URL=mysql://… npm test   # + PostgreSQL et MySQL (bases de test, vidées)
 ```
 

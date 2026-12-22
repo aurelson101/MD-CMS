@@ -204,7 +204,7 @@ Détails et exploitation : `docs/CACHE-BACKUP.md`. Réglages dans l'administrati
 - Pages : servies par nginx (statique, `gzip_static`). `Cache-Control` des pages et images piloté par un snippet généré (`data/edge/edge-server.conf`) appliqué par une unité root (`md-cms-edge.path` → `blog-edge-apply`, grammaire fermée, `nginx -t`, restauration en cas d'échec).
 - Cache applicatif (`edge/cache.mjs`) : disque (défaut), Redis (client RESP intégré, sans dépendance) ou mémoire ; utilisé pour les réponses de l'API Amazon.
 - CDN (`edge/cdn.mjs`) : IP réelle restaurée uniquement depuis les plages officielles du fournisseur, purge après chaque build (Cloudflare, Bunny, Fastly). Hébergement mutualisé : `.htaccess` généré au build (`edge/htaccess.mjs`).
-- Sauvegardes (`backup/`) : jeu local quotidien (base cohérente, archives, manifeste SHA-256, contrôles d'intégrité) + envoi chiffré (AES-256-GCM) vers FTP/FTPS, S3, WebDAV, pCloud (pilotes natifs, sans binaire : hébergement mutualisé possible) et, avec rclone, SFTP (empreinte épinglée), Google Drive, OneDrive ; rétention par destination (dernières, jours, semaines, mois) ; vérification de restauration ; alerte e-mail en cas d'échec.
+- Sauvegardes (`backup/`, plugin « Sauvegardes », actif par défaut ; chiffrement et empreintes par blocs dans `backup/crypto.mjs`) : jeu local quotidien (base cohérente, archives, manifeste SHA-256, contrôles d'intégrité) + envoi chiffré (AES-256-GCM) vers FTP/FTPS, S3, WebDAV, pCloud (pilotes natifs, sans binaire : hébergement mutualisé possible) et, avec rclone, SFTP (empreinte épinglée), Google Drive, OneDrive ; rétention par destination (dernières, jours, semaines, mois) ; vérification de restauration ; alerte e-mail en cas d'échec.
 
 ## 9 ter. Langues, traduction automatique, sécurité de l'administration
 Détails et exploitation : `docs/LANGUES-SECURITE.md`. Langues : `lib/i18n.mjs` (catalogue, configuration, `localize()`), traductions `posts/<slug>.<langue>.md` (`lib/content.mjs`), build multilingue (`build.mjs` : canonical par langue, hreflang réciproques, sitemap alternates), moteur `server/translate.mjs` + `server/autotranslate.mjs`, page `server/langadmin.mjs`. Sécurité : `server/adminpath.mjs` (adresse personnalisée, réécriture, snippet nginx), `server/securityadmin.mjs`, assistant root `deploy/blog-admin-apply.sh`, secours `scripts/reset-admin-path.mjs`.
@@ -222,6 +222,8 @@ Détails et exploitation : `docs/LANGUES-SECURITE.md`. Langues : `lib/i18n.mjs` 
 | `tests/waf.test.mjs`, `tests/edge-backup.test.mjs`, `tests/affiliate.test.mjs` | WAF, cache et CDN, sauvegardes, affiliation |
 | `tests/extensions.test.mjs`, `tests/menu.test.mjs` | Moteur de gabarits et CSS de thème (entrées hostiles), import, aperçu, export, activation et repli sur Classic, plugin Import WordPress inactif par défaut, menu d'administration et droits par rôle |
 | `tests/wordpress.test.mjs` | Import WordPress : XML, conversion HTML → Markdown, contenu Gutenberg réel, images, commentaires, redirections, reprise du menu |
+| `tests/seo.test.mjs` | Plugin SEO & GEO : champs `seo_*`, analyse (y compris textes hostiles), redirections et grammaire du script root, génération du site, administration et droits |
+| `tests/backup-plugin.test.mjs` | Plugin Sauvegardes : chiffrement par blocs (compatibilité BKP1, altérations), sauvegarde réelle, vérification de restauration, désactivation |
 | `tests/browser.test.mjs` | **Vrai navigateur** (Chromium piloté par Playwright) : connexion par formulaire avec TOTP, barre latérale repliable et mémorisée, tiroir mobile, Ctrl+K, activation d'un plugin, import / aperçu / activation d'un thème, visite de chaque rubrique du menu, éditeur d'article (création, aperçu en direct, brouillon, publication), **parcours d'un lecteur** (commentaire, champ piège anti-robot, modération, publication, réaction), **migration WordPress de bout en bout par l'interface** (vérifications préalables, envoi, analyse, import, « Et maintenant ? », rapport téléchargeable, désactivation du plugin), mobile sans débordement (administration, et site public avec un article piège : tableau large, code et adresses très longs), navigation au clavier avec focus visible, **budget de performance** (poids compressé du HTML, du CSS et des scripts, nombre de requêtes, décalage de mise en page, aucun script bloquant hors celui du thème sombre/clair, aucune requête tierce, aucune ressource sans `?v=`) rejoué sur chaque thème livré, **accessibilité WCAG 2.1 AA (axe-core) de l'administration et du site public en thèmes sombre et clair**, aucune erreur de console ni violation de CSP. `MDCMS_BROWSER=/chemin` pour choisir le navigateur ; `MDCMS_REQUIRE_BROWSER=1` (CI) pour échouer s'il manque |
 
 Par défaut seul SQLite est testé. Avec `TEST_PG_URL` et `TEST_MYSQL_URL` (bases de test, **vidées**), les trois moteurs le sont ; l'intégration continue (`.github/workflows/ci.yml`) le fait à chaque push sur PostgreSQL 17 et MySQL 8.4 réels, avec `npm audit`.
@@ -230,7 +232,7 @@ Par défaut seul SQLite est testé. Avec `TEST_PG_URL` et `TEST_MYSQL_URL` (base
 
 ```
 build.mjs            générateur du site
-lib/                 Markdown, coloration, diagrammes, contenu, configuration, thèmes (gabarits), plugins, export WordPress
+lib/                 Markdown, coloration, diagrammes, contenu, configuration, thèmes (gabarits), plugins, export WordPress, SEO et redirections (seo.mjs)
 themes/              thèmes livrés (Classic, Aérien)
 server/              serveur d'administration et API
 affiliate/           moteur d'affiliation Amazon (analyse, encarts, Creators API, IA facultative)
@@ -244,6 +246,7 @@ tests/               tests automatiques (npm test)
   views.mjs          pages HTML de l'admin (gabarit : barre latérale + barre d'outils)
   menu.mjs           registre déclaratif du menu de l'admin (rubriques, icônes, droits, entrées d'extensions)
   extensions.mjs     rubriques Extensions (plugins livrés) et Thèmes (import, activation) de l'admin
+  seoadmin.mjs       plugin SEO & GEO : tableau de bord, contenus en lot, redirections, réglages, moteurs IA, analyse pour l'éditeur
   auth.mjs           mots de passe, TOTP, chiffrement
   webauthn.mjs       passkeys (CBOR, vérification des signatures)
   zip.mjs            export / import ZIP

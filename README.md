@@ -25,12 +25,15 @@
 - **Quality** page: headings, alt texts, broken internal links, with one-click fixes.
 - Assisted English translation (Mistral, optional), reviewed before publishing.
 - **Themes**: Classic (active) and Aérien (single reading column, serif, light or dark) included; preview before activating, export, import of other themes (styles and page templates, validated, no code executed) ([guide](docs/THEMES.md)).
-- **Bundled, activatable plugins**: **WordPress import** (**beta**) (articles, pages, images, comments, menu, SEO descriptions, old URLs redirected), disabled by default, admin only ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
+- **Bundled, activatable plugins**:
+  - **SEO & GEO** (on by default, Yoast / Rank Math style): SEO panel in the editor with Google preview, focus keyword and live analysis (SEO, readability, AI engines), per-content title, meta description, canonical, `noindex`, schema type; bulk editor; **real 301/302/307/308/410 redirects** (nginx snippet validated by a root helper, `.htaccess` on shared hosting), loop detection, CSV import/export; `llms.txt` and AI crawler policy ([guide](docs/SEO.md)).
+  - **Backups** (on by default): nightly set (database, content, encrypted secrets, SHA-256 manifest), AES-256-GCM copies to SFTP, S3, WebDAV, Drive…, streamed in 4 MB blocks (no size limit), retention, failure alerts, restore check of every file ([guide](docs/CACHE-BACKUP.md)).
+  - **WordPress import** (**beta**) (articles, pages, images, comments, menu, SEO descriptions, old URLs redirected), disabled by default, admin only ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
 
 **Readers**
 - Light/dark theme, typo-tolerant local search, offline mode (service worker).
 - Moderated threaded comments, reactions, "was this helpful?", double opt-in newsletter with topic choice.
-- RSS (global and per tag), JSON Feed, sitemap, `llms.txt`, JSON-LD, IndexNow.
+- RSS (global and per tag), JSON Feed, sitemap, `llms.txt` and Markdown versions for AI assistants, JSON-LD (article types, FAQPage), IndexNow.
 - **Cookie-free** audience measurement, no IP address stored.
 
 **Security**
@@ -100,6 +103,7 @@ The guides are written in French.
 | [Usage](docs/UTILISATION.md) | Writing and publishing, Markdown syntax, article front matter, moderation, newsletter |
 | [Extensions](docs/EXTENSIONS.md) | Bundled plugins (enable, disable), why third-party plugins are closed |
 | [Themes](docs/THEMES.md) | Bundled themes, preview, importing and activating a theme: format, templates, security |
+| [SEO & GEO](docs/SEO.md) | SEO plugin: editor panel and analysis, redirects (real HTTP codes), sitemap, robots.txt, `llms.txt`, AI crawlers |
 | [WordPress migration](docs/MIGRATION-WORDPRESS.md) | WordPress import plugin: articles, images, comments, old URLs |
 | [Architecture](docs/ARCHITECTURE.md) | Internals, data, publishing flow |
 | [WAF](docs/WAF.md) | nginx web application firewall |
@@ -110,7 +114,7 @@ The guides are written in French.
 ## Tests
 
 ```sh
-npm test                       # 106 tests, SQLite only; the browser test is skipped if no Chrome/Chromium/Brave is installed
+npm test                       # 125 tests, SQLite only; the browser test is skipped if no Chrome/Chromium/Brave is installed
 TEST_PG_URL=postgres://… TEST_MYSQL_URL=mysql://… npm test   # + PostgreSQL and MySQL (test databases, emptied)
 ```
 
