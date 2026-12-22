@@ -15,6 +15,7 @@ export const ICONS = {
   cog: "M12 8.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1",
   shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z",
   activity: "M3 12h4l3-8 4 16 3-8h4",
+  search: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-4.5-4.5",
 };
 
 // area : nom de la rubrique côté serveur (premier segment après /admin/), qui sert aussi au contrôle des droits.

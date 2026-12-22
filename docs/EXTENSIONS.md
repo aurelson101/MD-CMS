@@ -8,6 +8,7 @@ Un plugin livré est du code du dépôt, relu et testé avec le reste de MD-CMS.
 
 | Plugin | Rôle | Par défaut |
 | --- | --- | --- |
+| **SEO & GEO** | Référencement type Yoast / Rank Math : panneau SEO et analyse dans l'éditeur, redirections 301/302/410 réelles, balisage, plan du site, `llms.txt`, robots d'IA : [guide](SEO.md) | **Actif** |
 | **Import WordPress** | Importe un export WordPress (articles, pages, images, commentaires, anciennes adresses) : [guide](MIGRATION-WORDPRESS.md) | Inactif |
 
 Activer ou désactiver un plugin est journalisé (`plugin_on`, `plugin_off`). Une fois l'import terminé, vous pouvez le désactiver : la fonction se referme, vos contenus importés restent.

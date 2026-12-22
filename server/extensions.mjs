@@ -118,6 +118,7 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p
       if (area === "extensions" && sub === "toggle") {
         const p = findPlugin(String(f.id)); if (!p) throw new Error("Plugin inconnu.");
         const on = f.active === "1"; setActive(p.id, on); syncMenus();
+        if (p.id === "seo") await rebuild();                                  // le site change (balisage, redirections, fichiers pour les IA)
         await audit(s.user.id, on ? "plugin_on" : "plugin_off", req, p.id); return back(res, "/admin/extensions", on ? "plugin-on" : "plugin-off");
       }
       if (area === "themes" && sub === "activate") {

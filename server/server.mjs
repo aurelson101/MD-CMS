@@ -29,6 +29,8 @@ import { createBackupAdmin } from "../backup/admin.mjs";
 import { createLangAdmin } from "./langadmin.mjs";
 import { createWpImport } from "./wpimport.mjs";
 import { createExtensions } from "./extensions.mjs";
+import { createSeoAdmin } from "./seoadmin.mjs";
+import { saveSeo, saveRules, checkRule } from "../lib/seo.mjs";
 import * as plugins from "../lib/plugins.mjs";
 import { createSecurityAdmin } from "./securityadmin.mjs";
 import { mapRequest, getSecurity, ipAllowed } from "./adminpath.mjs";
@@ -396,14 +398,16 @@ setInterval(() => {
   for (const s of due) removePreview(all, s);
   rebuild().catch(() => {});
 }, 3600_000).unref();
-const itemToForm = (it) => ({ autonews: "", pinned: it.pinned ? "1" : "", start: it.start || "", changes: it.changes || [], checked: it.checked || "", slug: it.slug, title: it.title, date: it.date, time: it.time, description: it.description, tags: it.tags.join(", "), series: it.series, image: it.image, focus: it.focus, order: it.order, draft: true, comments: it.comments, body: it.body });
+const itemToForm = (it) => ({ seo: it.seo, autonews: it.autonews ? "1" : "", pinned: it.pinned ? "1" : "", start: it.start || "", changes: it.changes || [], checked: it.checked || "", slug: it.slug, title: it.title, date: it.date, time: it.time, description: it.description, tags: it.tags.join(", "), series: it.series, image: it.image, focus: it.focus, order: it.order, draft: true, comments: it.comments, body: it.body });
+// Plugin SEO & GEO : enregistre les champs SEO d'un contenu sans toucher au reste (statut, date, tags…) ; une version précédente reste dans l'historique
+const saveSeoFields = (kind, slug, seo) => { const it = readItem(kind, slug); if (!it) throw new Error("Contenu introuvable."); snapshot(kind, slug); saveItem(kind, { ...itemToForm(it), draft: it.draft, seo }); };
 const uniqueSlug = (kind, base) => { let n = 1, s; do { s = n === 1 ? `${base}-copie` : `${base}-copie-${n}`; n++; } while (readItem(kind, s)); return s; };
 
 async function handleContent(req, res, kind, slug, action) {
   const s = await gate(req, res); if (!s) return;
   const ctx = { ...await ctxOf(s), active: `${kind}s` };
   const blank = { slug: "", title: "", date: todayParis(), description: "", tags: [], series: "", draft: true, comments: true, order: 99, body: "" };
-  const extraOf = async (it, viewing = null) => ({ media: listMedia().filter((m) => m.name.endsWith(".webp")).slice(0, 60).map((m) => m.thumb), versions: it.slug ? versions(kind, it.slug) : [], notes: kind === "post" && it.slug ? (await db.prepare("SELECT * FROM review_notes WHERE slug = ? ORDER BY done, id DESC LIMIT 100").all(it.slug)) : [], review: previewsFile()[it.slug] ? `${SITE_URL}/relecture/${previewsFile()[it.slug]}/` : null, reviewExp: readJsonFile("preview-expiry.json")[it.slug] || 0, feedback: kind === "post" && it.slug ? (await db.prepare("SELECT vote, comment, created_at FROM helpful WHERE slug = ? AND comment <> '' ORDER BY created_at DESC LIMIT 30").all(it.slug)) : [], viewing, seriesList: [...new Set(listItems("post", { drafts: true }).map((p) => p.series).filter(Boolean))] });
+  const extraOf = async (it, viewing = null) => ({ seoPanel: plugins.isActive("seo") ? seoAdmin.panel(it.seo ? it : { ...it, seo: undefined }, kind) : "", media: listMedia().filter((m) => m.name.endsWith(".webp")).slice(0, 60).map((m) => m.thumb), versions: it.slug ? versions(kind, it.slug) : [], notes: kind === "post" && it.slug ? (await db.prepare("SELECT * FROM review_notes WHERE slug = ? ORDER BY done, id DESC LIMIT 100").all(it.slug)) : [], review: previewsFile()[it.slug] ? `${SITE_URL}/relecture/${previewsFile()[it.slug]}/` : null, reviewExp: readJsonFile("preview-expiry.json")[it.slug] || 0, feedback: kind === "post" && it.slug ? (await db.prepare("SELECT vote, comment, created_at FROM helpful WHERE slug = ? AND comment <> '' ORDER BY created_at DESC LIMIT 30").all(it.slug)) : [], viewing, seriesList: [...new Set(listItems("post", { drafts: true }).map((p) => p.series).filter(Boolean))] });
 
   if (req.method === "GET") {
     if (!slug) {
@@ -504,7 +508,7 @@ async function handleContent(req, res, kind, slug, action) {
   if (action === "duplicate") {
     const it = readItem(kind, slug); if (!it) return redirect(res, `/admin/${kind}s`);
     const copy = uniqueSlug(kind, slug);
-    saveItem(kind, { ...itemToForm(it), slug: copy, title: `${it.title} (copie)`, pinned: "", start: "", changes: [], date: kind === "post" ? todayParis() : it.date, draft: true });
+    saveItem(kind, { ...itemToForm(it), slug: copy, title: `${it.title} (copie)`, seo: { ...it.seo, keyword: "", canonical: "" }, pinned: "", start: "", changes: [], date: kind === "post" ? todayParis() : it.date, draft: true });
     await audit(s.user.id, `${kind}_duplicated`, req, `${slug} -> ${copy}`);
     await rebuild();
     return redirect(res, `/admin/${kind}s/${copy}?m=draft`);
@@ -521,6 +525,8 @@ async function handleContent(req, res, kind, slug, action) {
     // « Prévisualiser » : enregistre sans changer le statut (brouillon ou programmé), puis ouvre le lien de relecture
     const cur = f.action === "preview" && kind === "post" && f.isNew !== "1" ? readItem(kind, f.slug || "") : null;
     const data = { ...f, draft: cur ? cur.draft : f.action !== "publish", comments: f.comments_off !== "1" };
+    // Panneau SEO absent du formulaire (plugin désactivé) : on conserve les champs SEO déjà enregistrés au lieu de les effacer
+    if (!("seo_keyword" in f) && f.isNew !== "1") { const before = readItem(kind, f.slug || ""); if (before) data.seo = before.seo; }
     if (kind === "post") { // journal des mises à jour visibles : on conserve l'existant et on ajoute la note saisie
       const before = f.isNew === "1" ? null : readItem(kind, f.slug || ""), note = String(f.change_note || "").replace(/\s+/g, " ").trim().slice(0, 200);
       data.changes = [...(before?.changes || []), ...(note ? [[todayParis(), note]] : [])];
@@ -1447,6 +1453,7 @@ const edgeAdmin = createEdgeAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badC
 const backupAdmin = createBackupAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit });
 const secAdmin = createSecurityAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, clientIp, mfaMissing: async () => (await db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'admin' AND totp_enabled = 0").get()).n });
 const langAdmin = createLangAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, rebuild });
+const seoAdmin = createSeoAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, json, audit, rebuild, saveSeoFields });
 const wpImport = createWpImport({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, json, audit, rebuild, db, sniff });
 const ext = createExtensions({ V, send, redirect, gate, ctxOf, csrfOk, readBody, json, audit, rebuild });
 ext.syncMenus();                                    // le menu reflète les plugins actifs
@@ -2029,7 +2036,7 @@ async function handleTransfer(req, res, sub) {
     for (const f of files(join(ROOT, "posts"))) if (f.endsWith(".md")) add(`posts/${f}`, readFileSync(join(ROOT, "posts", f)));
     for (const f of files(join(ROOT, "pages"))) if (f.endsWith(".md")) add(`pages/${f}`, readFileSync(join(ROOT, "pages", f)));
     for (const f of files(MEDIA_DIR)) if (IMPORT_MEDIA_RE.test(f)) add(`media/${f}`, readFileSync(join(MEDIA_DIR, f)));
-    for (const f of ["site.json", "menu.json", "widgets.json", "albums.json", "media.json", "emails.json"]) if (existsSync(join(ROOT, "config", f))) add(`config/${f}`, readFileSync(join(ROOT, "config", f)));
+    for (const f of ["site.json", "menu.json", "widgets.json", "albums.json", "media.json", "emails.json", "seo.json", "seo-redirects.json"]) if (existsSync(join(ROOT, "config", f))) add(`config/${f}`, readFileSync(join(ROOT, "config", f)));
     add("manifest.json", JSON.stringify({ format: 1, generator: "blog.example.com", date: new Date().toISOString(), site: SITE_URL, counts: { posts: entries.filter((e) => e.name.startsWith("posts/")).length, pages: entries.filter((e) => e.name.startsWith("pages/")).length, media: entries.filter((e) => e.name.startsWith("media/")).length } }, null, 2));
     const zip = writeZip(entries);
     await audit(s.user.id, "transfer_export", req, `${entries.length} fichiers, ${zip.length} octets`);
@@ -2102,6 +2109,10 @@ async function handleTransfer(req, res, sub) {
       if (Array.isArray(mn)) { try { writeJson("menu.json", textToMenu(menuToText(mn))); rep.config++; } catch { err("config/menu.json : menu invalide"); } }
       const wj = cfgText("widgets.json");
       if (wj && Array.isArray(wj.widgets)) { writeJson("widgets.json", { widgets: wj.widgets.filter((w) => w && WIDGET_TYPES.includes(w.type) && typeof w.id === "string").slice(0, 40), archivesPage: wj.archivesPage === "year" ? "year" : "month" }); rep.config++; }
+      const sx = cfgText("seo.json");                                       // plugin SEO & GEO : réglages et redirections, revalidés à l'import
+      if (sx && typeof sx === "object" && !Array.isArray(sx)) { saveSeo(sx); rep.config++; }
+      const sr = cfgText("seo-redirects.json");
+      if (sr && Array.isArray(sr.list)) { const list = []; for (const r of sr.list.slice(0, 5000)) { try { list.push(checkRule(r)); } catch { /* règle invalide ignorée */ } } saveRules(list); rep.config++; }
     }
   } catch (x) { err(`configuration : ${String(x.message).slice(0, 80)}`); }
   await audit(s.user.id, "transfer_import", req, `${rep.posts} articles, ${rep.pages} pages, ${rep.media} images, ${rep.config} réglages, ${rep.skipped} ignorés${replace ? " (remplacement)" : ""}`);
@@ -2230,6 +2241,7 @@ async function route(req, res) {
   if (path === "/admin/securite" || path.startsWith("/admin/securite/")) return secAdmin(req, res, path);
   if (path === "/admin/langues" || path.startsWith("/admin/langues/")) return langAdmin(req, res, path);
   if (path === "/admin/extensions" || path === "/admin/themes" || path.startsWith("/admin/extensions/") || path.startsWith("/admin/themes/")) return ext.handle(req, res, path);
+  if (path === "/admin/seo" || path.startsWith("/admin/seo/")) return seoAdmin.handle(req, res, path);
   if (path === "/admin/migration" || path.startsWith("/admin/migration/")) {
     if (!plugins.isActive(WP)) { const s = await gate(req, res); if (!s) return; return send(res, 404, V.simplePage("Plugin désactivé", "L'import WordPress est un plugin livré avec MD-CMS, désactivé par défaut. Activez-le dans Extensions.", ["/admin/extensions", "Extensions"])); }
     return wpImport.handle(req, res, path);

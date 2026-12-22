@@ -1,0 +1,9 @@
+[Unit]
+Description=Surveille la configuration redirections (SEO & GEO) du blog
+
+[Path]
+PathChanged=/home/mdcms/md-cms/data/seo/redirects-server.conf
+Unit=md-cms-redirects.service
+
+[Install]
+WantedBy=multi-user.target

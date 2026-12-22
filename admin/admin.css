@@ -430,3 +430,10 @@ a.m-btn[aria-current] { box-shadow: inset 3px 0 0 var(--accent); }
 .plugin .row, .theme .row { align-items: center; gap: .6rem; } .plugin .row .inl, .theme .row .inl { margin: 0; display: block; }
 
 #wp-pre-list .ok { color: var(--accent); } #wp-pre-list li { margin: .2rem 0; } #wp-next ul { margin: .4rem 0 .8rem; padding-left: 1.2rem; }
+
+/* SEO & GEO : aperçu Google, notes, onglets */
+.serp { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .7rem .9rem; display: grid; gap: .15rem; font-family: Arial, sans-serif; overflow-wrap: anywhere; }
+.serp-u { font-size: .78rem; color: var(--muted); } .serp-t { font-size: 1.15rem; line-height: 1.3; color: var(--accent2); } .serp-d { font-size: .85rem; line-height: 1.45; color: var(--fg); }
+.seo-scores { display: inline-flex; gap: .25rem; flex-wrap: wrap; margin-left: .4rem; vertical-align: middle; }
+.qlist li.bad { border-left-color: var(--bad); color: var(--bad); } .qlist li.grp { border-left: 0; background: none; font: 700 .78rem var(--mono); color: var(--muted); padding: .5rem 0 0; text-transform: uppercase; letter-spacing: .04em; }
+.seo-tabs { margin-bottom: 1rem; } .tbl textarea, .tbl td input { width: 100%; min-width: 9rem; } .stat small { font-size: .9rem; color: var(--muted); }

@@ -17,6 +17,8 @@ import { getWaf } from "./waf/config.mjs";
 import { robotsBlocked } from "./waf/bots.mjs";
 import { htaccess, hostingOf, edgeConfig } from "./edge/htaccess.mjs";
 import { loadActiveTheme, loadTheme, DEFAULT_THEME, copyThemeAssets } from "./lib/themes.mjs";
+import { isActive as pluginOn } from "./lib/plugins.mjs";
+import { getSeo, resolveMeta, faqOf, allRules, renderNginx, renderApache, renderUnderscore, AI_BOTS } from "./lib/seo.mjs";
 
 process.chdir(ROOT);
 const SITE = getSite();
@@ -48,6 +50,13 @@ const FEAT = { start: SITE.features?.start?.enabled === true, suggest: SITE.feat
 
 const posts = listItems("post");
 const pages = listItems("page");
+// Plugin « SEO & GEO » (actif par défaut) : titres et méta descriptions personnalisés, robots, canonique, données structurées, redirections, llms.txt, politique des robots d'IA.
+// Désactivé, le site garde l'essentiel (titre, description, canonical, Open Graph) mais sans balisage structuré ni fichiers pour les IA.
+const SEOON = pluginOn("seo"), SX = getSeo();
+const GEO = { markdown: SEOON && SX.geo.markdown, llms: SEOON && SX.geo.llmsTxt, full: SEOON && SX.geo.llmsFull };
+const listed = (x) => !(SEOON && x.seo?.noindex);                       // exclu du plan du site, de llms.txt et des versions Markdown si « noindex »
+const canonicalOf = (M) => (M?.canonical ? (M.canonical.startsWith("/") ? SITE.url + M.canonical : M.canonical) : undefined);
+const listRobots = (k) => (SEOON && SX.noindex[k] ? '<meta name="robots" content="noindex,follow">\n' : "");
 // Monétisation (AurelSon Affiliate Engine) : analyse des articles + encarts ; inactif tant que non activé dans l'administration
 const AFF = affiliatePlan(posts);
 const affBody = (p, html, lang = SITE.lang) => { if (lang !== SITE.lang && !AFF.cfg.placements.english) return html;
@@ -294,8 +303,8 @@ const sidebarRight = () => (SIDE.right ? `<aside class="side-right">\n${SIDE.rig
 
 
 const ldJson = (o) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, "\\u003c")}</script>`;
-const seo = ({ title, description, path, type = "website", ld, published, modified, tags = [], md, noindex = false, image, locale = DEF_LOCALE }) => `<meta name="author" content="${esc(author)}">
-<meta name="robots" content="${noindex ? "noindex,nofollow,noarchive" : "index,follow,max-snippet:-1,max-image-preview:large"}">
+const seo = ({ title, description, path, type = "website", ld, published, modified, tags = [], md, noindex = false, nofollow = false, robots = "", image, locale = DEF_LOCALE }) => `<meta name="author" content="${esc(author)}">
+<meta name="robots" content="${robots || (noindex ? "noindex,nofollow,noarchive" : nofollow ? "index,nofollow,max-snippet:-1,max-image-preview:large" : "index,follow,max-snippet:-1,max-image-preview:large")}">
 <meta property="og:site_name" content="${esc(SITE.title)}">
 <meta property="og:type" content="${type}">
 <meta property="og:title" content="${esc(title)}">
@@ -305,8 +314,7 @@ const seo = ({ title, description, path, type = "website", ld, published, modifi
 ${ogUrl(image) ? `<meta property="og:image" content="${SITE.url}${ogUrl(image)}">\n` : ""}${published ? `<meta property="article:published_time" content="${published}">
 <meta property="article:author" content="${esc(author)}">
 ${modified ? `<meta property="article:modified_time" content="${modified}">\n` : ""}${tags.slice(0, 6).map((t) => `<meta property="article:tag" content="${esc(t)}">\n`).join("")}` : ""}${ogUrl(image) ? `<meta property="og:image:alt" content="${esc(title)}">\n${OG.has(image) ? '<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n' : ""}` : ""}<meta name="twitter:card" content="${hasMedia(image) || OG.has(image) || HEADER_IMG ? "summary_large_image" : "summary"}">
-${md ? `<link rel="alternate" type="text/markdown" href="${md}" title="Version Markdown">\n` : ""}<link rel="alternate" type="text/markdown" href="/llms.txt" title="llms.txt">
-${ld ? ldJson(ld) : ""}`;
+${SEOON && SX.social.twitter ? `<meta name="twitter:site" content="${esc(SX.social.twitter)}">\n` : ""}${md && GEO.markdown ? `<link rel="alternate" type="text/markdown" href="${md}" title="Version Markdown">\n` : ""}${GEO.llms ? '<link rel="alternate" type="text/markdown" href="/llms.txt" title="llms.txt">\n' : ""}${ld && SEOON ? ldJson(ld) : ""}`;
 
 // Bandeau d'annonce (réglages) : visible entre les dates « du » et « au » incluses (jour de Paris)
 const announceBar = () => {
@@ -326,7 +334,7 @@ const shell = (body, path, title) => {
       nav: menuHtml(path), sidebar_left: left, sidebar_right: right, content: body, footer: footerHtml() },
   });
 };
-const pageRaw = ({ title, description, body, path, head = "", lang = SITE.lang }) => `<!doctype html>
+const pageRaw = ({ title, description, body, path, head = "", lang = SITE.lang, canonical }) => `<!doctype html>
 <html lang="${lang}"${dirAttr(lang)}>
 <head>
 <meta charset="utf-8">
@@ -334,7 +342,7 @@ const pageRaw = ({ title, description, body, path, head = "", lang = SITE.lang }
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="color-scheme" content="dark light">
-<link rel="canonical" href="${SITE.url}${path}">
+<link rel="canonical" href="${esc(canonical || SITE.url + path)}">
 ${head}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -464,14 +472,14 @@ const popularBox = () => {
   const top = posts.filter((p) => (views30.get(p.slug) || 0) >= 5).sort((a, b) => views30.get(b.slug) - views30.get(a.slug)).slice(0, 3);
   return top.length >= 2 ? `<aside class="popular" aria-labelledby="pop-h"><h2 id="pop-h">Les plus lus</h2><ol>${top.map((p) => `<li><a href="/${p.slug}/">${esc(p.title)}</a><small>${p.date} · ${p.minutes} min</small></li>`).join("")}</ol></aside>` : "";
 };
-function paginated({ base, items, title, description, heading, crumbs, ld, feed, extra = "" }) {
+function paginated({ base, items, title, description, heading, crumbs, ld, feed, extra = "", noindex = false }) {
   const total = Math.max(1, Math.ceil(items.length / PER_PAGE));
   for (let n = 1; n <= total; n++) {
     const chunk = items.slice((n - 1) * PER_PAGE, n * PER_PAGE);
     const path = pageUrl(base, n);
     write(path, page({
       title: n === 1 ? title : `${title} — page ${n}`, description, path,
-      head: seo({ title, description, path, ld }) + (feed ? `
+      head: seo({ title, description, path, ld, robots: noindex ? "noindex,follow" : "" }) + (feed ? `
 <link rel="alternate" type="application/rss+xml" title="${esc(title)}" href="${feed}">` : ""),
       body: `${crumbs ? breadcrumb(crumbs) : ""}${heading ? `<h1>${heading}</h1>` : base === "/" ? `<h1 class="sr">${esc(SITE.title)}</h1>` : ""}${base === "/" && n === 1 ? popularBox() + AFF.home() : ""}${chunk.map(postCard).join("\n") || "<p>Aucun article.</p>"}${n === 1 ? extra : ""}${pagination(base, n, total)}`,
     }));
@@ -479,7 +487,7 @@ function paginated({ base, items, title, description, heading, crumbs, ld, feed,
 }
 
 paginated({
-  base: "/", items: [...posts.filter((p) => p.pinned), ...posts.filter((p) => !p.pinned)], title: SITE.title, description: SITE.description,
+  base: "/", items: [...posts.filter((p) => p.pinned), ...posts.filter((p) => !p.pinned)], title: (SEOON && SX.homeTitle) || SITE.title, description: (SEOON && SX.homeDescription) || SITE.description,
   ld: { "@context": "https://schema.org", "@graph": [
     { "@type": "WebSite", "@id": `${SITE.url}/#website`, name: SITE.title, description: SITE.description, url: `${SITE.url}/`, inLanguage: SITE.lang, publisher: person, potentialAction: { "@type": "SearchAction", target: { "@type": "EntryPoint", urlTemplate: `${SITE.url}/recherche/?q={search_term_string}` }, "query-input": "required name=search_term_string" } },
     { "@type": "Blog", name: SITE.title, description: SITE.description, url: `${SITE.url}/`, inLanguage: SITE.lang, publisher: person, isPartOf: { "@id": `${SITE.url}/#website` } },
@@ -545,12 +553,13 @@ const helpfulBox = (p) => `<aside class="helpful" data-slug="${esc(p.slug)}" ari
 function postPage(p, { path, preview = false, prev, next }) {
   const t0 = p.tags.find((t) => slugify(t));
   const crumbs = [["Accueil", "/"], ...(t0 ? [[t0, `/tags/${slugify(t0)}/`]] : []), [p.title, path]];
-  const desc = p.description || p.excerpt || SITE.description;
+  const M = SEOON ? resolveMeta(p, SX, SITE) : null, desc = M ? M.description : p.description || p.excerpt || SITE.description;
   return page({
-    title: `${p.title} — ${SITE.title}`, description: desc, path,
-    head: (preview ? "" : hreflang(p.slug)) + seo({ title: p.title, description: desc, path, type: "article", published: p.date, modified: postMod.get(p.slug), tags: p.tags, md: preview ? undefined : `/${p.slug}/index.md`, image: hasMedia(p.image) ? p.image : p.slug, noindex: preview, ld: preview ? undefined : { "@context": "https://schema.org", "@graph": [
-      { "@type": "BlogPosting", headline: p.title, description: desc, datePublished: p.date, dateModified: postMod.get(p.slug) || p.date, inLanguage: SITE.lang, articleSection: p.tags[0] || undefined, timeRequired: `PT${Math.max(1, p.minutes || 1)}M`, isPartOf: { "@type": "Blog", name: SITE.title, url: `${SITE.url}/` }, keywords: p.tags.join(", ") || undefined, wordCount: p.text.split(" ").filter(Boolean).length, ...(ogUrl(p.image) ? { image: [`${SITE.url}${ogUrl(p.image)}`] } : {}), author: person, publisher: person, mainEntityOfPage: `${SITE.url}${path}`, url: `${SITE.url}${path}`, commentCount: commentCount(p.slug) },
+    title: M ? M.title : `${p.title} — ${SITE.title}`, description: desc, path, canonical: canonicalOf(M),
+    head: (preview ? "" : hreflang(p.slug)) + seo({ title: M ? M.shortTitle : p.title, description: desc, path, type: "article", published: p.date, modified: postMod.get(p.slug), tags: p.tags, md: preview ? undefined : `/${p.slug}/index.md`, image: M?.image && hasMedia(M.image) ? M.image : hasMedia(p.image) ? p.image : p.slug, noindex: preview || Boolean(M?.noindex), nofollow: Boolean(M?.nofollow), ld: preview ? undefined : { "@context": "https://schema.org", "@graph": [
+      { "@type": M?.type || "BlogPosting", headline: p.title, description: desc, datePublished: p.date, dateModified: postMod.get(p.slug) || p.date, inLanguage: SITE.lang, articleSection: p.tags[0] || undefined, timeRequired: `PT${Math.max(1, p.minutes || 1)}M`, isPartOf: { "@type": "Blog", name: SITE.title, url: `${SITE.url}/` }, keywords: p.tags.join(", ") || undefined, wordCount: p.text.split(" ").filter(Boolean).length, ...(ogUrl(p.image) ? { image: [`${SITE.url}${ogUrl(p.image)}`] } : {}), author: person, publisher: person, mainEntityOfPage: `${SITE.url}${path}`, url: `${SITE.url}${path}`, commentCount: commentCount(p.slug) },
       crumbLd(crumbs),
+      ...(SX.schema.faq && faqOf(p.body).length >= 2 ? [{ "@type": "FAQPage", mainEntity: faqOf(p.body).map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: q.a } })) }] : []),
     ] } }),
     body: `${preview ? `<p class="preview-banner" role="note">Version de relecture — ${p.draft ? "brouillon non publié" : p.scheduled ? `publication programmée le ${p.date}` : "article publié"}. Ne pas diffuser ce lien.</p>` : breadcrumb(crumbs)}${preview ? "" : langSwitch(p.slug, DEF)}<article class="post"><h1>${esc(p.title)}</h1>
 ${meta(p)}${updatesBox(p)}${staleNote(p)}
@@ -600,7 +609,8 @@ for (const p of listItems("post", { drafts: true })) {
 
 for (const p of pages) {
   const crumbs = [["Accueil", "/"], [p.title, `/${p.slug}/`]];
-  write(p.slug, page({ title: `${p.title} — ${SITE.title}`, description: p.description || p.excerpt || SITE.description, path: `/${p.slug}/`, head: seo({ title: p.title, description: p.description || SITE.description, path: `/${p.slug}/`, ld: { "@context": "https://schema.org", ...crumbLd(crumbs) } }), body: `${breadcrumb(crumbs)}<article class="post"><h1>${esc(p.title)}</h1>${p.html}</article>` }));
+  const M = SEOON ? resolveMeta(p, SX, SITE) : null;
+  write(p.slug, page({ title: M ? M.title : `${p.title} — ${SITE.title}`, description: M ? M.description : p.description || p.excerpt || SITE.description, path: `/${p.slug}/`, canonical: canonicalOf(M), head: seo({ title: M ? M.shortTitle : p.title, description: M ? M.description : p.description || SITE.description, path: `/${p.slug}/`, noindex: Boolean(M?.noindex), nofollow: Boolean(M?.nofollow), image: M?.image && hasMedia(M.image) ? M.image : undefined, ld: { "@context": "https://schema.org", ...crumbLd(crumbs) } }), body: `${breadcrumb(crumbs)}<article class="post"><h1>${esc(p.title)}</h1>${p.html}</article>` }));
 }
 
 // Pages optionnelles (Réglages) : « Par où commencer », glossaire
@@ -619,28 +629,28 @@ if (GLOSS.length) simple("glossaire", "Glossaire", "Définitions des termes tech
 // Séries : un index et une page par série (parcours dans l'ordre chronologique)
 const SERIES = [...seriesMap].filter(([n, l]) => l.length >= 2 && slugify(n));
 if (SERIES.length) {
-  write("series", page({ title: `Séries — ${SITE.title}`, description: "Les séries d'articles du blog.", path: "/series/",
+  write("series", page({ title: `Séries — ${SITE.title}`, description: "Les séries d'articles du blog.", path: "/series/", head: listRobots("series"),
     body: `${breadcrumb([["Accueil", "/"], ["Séries", "/series/"]])}<h1>Séries</h1><ul class="plain">${SERIES.map(([n, l]) => `<li><a href="/series/${slugify(n)}/">${esc(n)}</a> <small class="muted">${l.length} articles</small></li>`).join("")}</ul>` }));
   for (const [n, l] of SERIES) {
     const crumbs = [["Accueil", "/"], ["Séries", "/series/"], [n, `/series/${slugify(n)}/`]];
-    write(`series/${slugify(n)}`, page({ title: `Série : ${n} — ${SITE.title}`, description: `Série de ${l.length} articles : ${n}.`, path: `/series/${slugify(n)}/`,
+    write(`series/${slugify(n)}`, page({ title: `Série : ${n} — ${SITE.title}`, description: `Série de ${l.length} articles : ${n}.`, path: `/series/${slugify(n)}/`, head: listRobots("series"),
       body: `${breadcrumb(crumbs)}<h1>Série : ${esc(n)}</h1><p class="muted">${l.length} articles, à lire dans l'ordre.</p><ol class="seriespage">${l.map((x, i) => `<li><span class="sp-n">${i + 1}/${l.length}</span><div><a href="/${x.slug}/">${esc(x.title)}</a><small class="muted">${x.date} · ${x.minutes} min</small>${x.description || x.excerpt ? `<p>${esc((x.description || x.excerpt).slice(0, 180))}</p>` : ""}</div></li>`).join("")}</ol>` }));
   }
 }
 
 write("archives", page({
-  title: `Archives — ${SITE.title}`, description: "Tous les articles par date.", path: "/archives/",
+  title: `Archives — ${SITE.title}`, description: "Tous les articles par date.", path: "/archives/", head: listRobots("archives"),
   body: `${breadcrumb([["Accueil", "/"], ["Archives", "/archives/"]])}<h1>Archives</h1>${WCFG.archivesPage === "year"
     ? [...byYear].map(([y, ps]) => `<h2 id="${y}">${y} <small class="muted">(${ps.length})</small></h2><ul class="plain">${ps.map((p, i) => `${i === 0 || p.date.slice(0, 7) !== ps[i - 1].date.slice(0, 7) ? `<li class="anchor" id="${p.date.slice(0, 7)}"></li>` : ""}<li><time datetime="${p.date}">${p.date.slice(5).split("-").reverse().join("/")}</time> <a href="/${p.slug}/">${esc(p.title)}</a></li>`).join("")}</ul>`).join("")
     : [...byMonth].map(([ym, ps]) => `${[...byMonth.keys()].find((k) => k.slice(0, 4) === ym.slice(0, 4)) === ym ? `<span class="anchor" id="${ym.slice(0, 4)}"></span>` : ""}<h2 id="${ym}">${monthName(ym)}</h2><ul class="plain">${ps.map((p) => `<li><time datetime="${p.date}">${p.date.slice(8)}</time> <a href="/${p.slug}/">${esc(p.title)}</a></li>`).join("")}</ul>`).join("")}`,
 }));
 
 write("tags", page({
-  title: `Tags — ${SITE.title}`, description: "Tous les tags.", path: "/tags/",
+  title: `Tags — ${SITE.title}`, description: "Tous les tags.", path: "/tags/", head: listRobots("tags"),
   body: `${breadcrumb([["Accueil", "/"], ["Tags", "/tags/"]])}<h1>Tags</h1><div class="tags big">${tags.map((t) => `<a class="tag" href="/tags/${t.slug}/">${esc(t.name)} <small>${t.posts.length}</small></a>`).join("")}</div>`,
 }));
 for (const t of tags)
-  paginated({ base: `/tags/${t.slug}/`, items: t.posts, title: `${t.name} — ${SITE.title}`, description: `Articles taggés ${t.name}.`, heading: `Tag : ${esc(t.name)}`, crumbs: [["Accueil", "/"], ["Tags", "/tags/"], [t.name, `/tags/${t.slug}/`]], feed: `/tags/${t.slug}/feed.xml`, extra: AFF.forTag(t) });
+  paginated({ base: `/tags/${t.slug}/`, items: t.posts, title: `${t.name} — ${SITE.title}`, description: `Articles taggés ${t.name}.`, heading: `Tag : ${esc(t.name)}`, crumbs: [["Accueil", "/"], ["Tags", "/tags/"], [t.name, `/tags/${t.slug}/`]], feed: `/tags/${t.slug}/feed.xml`, extra: AFF.forTag(t), noindex: SEOON && SX.noindex.tags });
 
 // Page « Programme Partenaires Amazon » : créée automatiquement avec le moteur, listée au plan du site
 if (AFF.on && AFF.cfg.legal.enabled) simple("programme-affiliation-amazon", AFF.cfg.legal.title || "Programme Partenaires Amazon", "Mention d'affiliation : liens Amazon Partenaires, rémunération, indépendance éditoriale et données.", AFF.legal(SITE.title));
@@ -737,7 +747,7 @@ ${t.posts.slice(0, 30).map((p) => `<item><title>${esc(p.title)}</title><link>${S
 `);
 }
 
-// Redirections (Réglages) : pages meta-refresh + canonical, écrites en dernier ; ignorées si l'adresse existe déjà
+// Redirections : pages meta-refresh + canonical (valables sur tout hébergement statique), écrites en dernier ; ignorées si l'adresse existe déjà
 // Anciennes adresses d'une migration WordPress (config/redirects.json, écrit par l'import) : mêmes pages que ci-dessus, dans un fichier à part
 // pour ne pas alourdir le formulaire des Réglages (des milliers de lignes). Une adresse dont le premier segment est réservé
 // ou dont la cible n'existe pas (brouillon non publié) est ignorée.
@@ -747,14 +757,37 @@ try {
     .map(([from, to]) => ({ from, to })).filter(({ from, to }) => typeof from === "string" && typeof to === "string" && /^\/[a-z0-9._~%-]+(\/[a-z0-9._~%-]+)*\/$/i.test(from) && from.length <= 200
       && !RESERVED.has(from.split("/")[1]) && /^\/[a-z0-9]+(-[a-z0-9]+)*\/$/.test(to) && existsSync(join(OUT, to.slice(1), "index.html")));
 } catch { /* aucune migration */ }
-for (const r of [...(SITE.redirects || []), ...migrated]) {
-  if (!r?.from || !r?.to || !/^\/[a-z0-9._~%\/-]+\/$/i.test(r.from) || r.from.includes("..") || existsSync(join(OUT, r.from.replace(/^\/+|\/+$/g, "")))) continue;
+// Plugin SEO & GEO actif : règles du plugin + anciennes sources (Réglages, import WordPress), avec leur code (301, 302, 307, 308, 410) ; sinon, comportement historique (301 par page de redirection).
+// LIVE = règles réellement applicables : adresse libre (aucune page n'existe à cet endroit) et cible générée. Elles alimentent aussi les vrais 301 (nginx, .htaccess).
+const RULES = SEOON ? allRules(SITE) : [...(SITE.redirects || []), ...migrated].map((r) => ({ from: r?.from, to: r?.to, code: 301, kind: "exact" }));
+const LIVE = [];
+const exists = (p) => existsSync(join(OUT, p.split(/[?#]/)[0].replace(/^\/+|\/+$/g, "")));
+for (const r of RULES) {
+  if (!r?.from || !/^\/[a-z0-9._~%\/-]+$/i.test(r.from) || r.from.includes("..")) continue;
+  const gone = r.code === 410, prefix = r.kind === "prefix";
+  if (!prefix && exists(r.from)) continue;                                              // une page existe déjà à cette adresse : on ne l'écrase jamais
+  if (!gone && (!r.to || (r.to.startsWith("/") && !exists(r.to)))) continue;             // cible absente (brouillon non publié…)
+  LIVE.push(r);
+  if (prefix || !r.from.endsWith("/")) continue;                                          // préfixes et fichiers : uniquement via le serveur
+  if (gone) { write(r.from, `<!doctype html><html lang="${SITE.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contenu supprimé</title><meta name="robots" content="noindex"></head><body><p>Ce contenu a été supprimé définitivement.</p><p><a href="/">Retour à l'accueil</a></p></body></html>\n`); continue; }
   const to = esc(r.to), abs = esc(r.to.startsWith("/") ? SITE.url + r.to : r.to);
   write(r.from, `<!doctype html><html lang="${SITE.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page déplacée</title><meta name="robots" content="noindex"><link rel="canonical" href="${abs}"><meta http-equiv="refresh" content="0; url=${to}"></head><body><p>Cette page a été déplacée : <a href="${to}">${to}</a></p></body></html>\n`);
+}
+if (SEOON && LIVE.length) writeFileSync(join(OUT, "_redirects"), renderUnderscore(LIVE));      // Netlify, Cloudflare Pages
+// Vrais 301 sur un serveur dédié : fichier lu par l'assistant root (deploy/blog-redirects-apply.sh), qui le valide puis recharge nginx. Plugin désactivé : fichier vidé.
+if (!PREVIEW) {
+  try {
+    const dir = join(DATA, "seo"), file = join(dir, "redirects-server.conf"), conf = SEOON ? renderNginx(LIVE) : "# Plugin SEO & GEO désactivé : aucune redirection\n";
+    let cur = ""; try { cur = readFileSync(file, "utf8"); } catch { /* première génération */ }
+    if (cur !== conf && (SEOON || cur)) { mkdirSync(dir, { recursive: true }); writeFileSync(`${file}.tmp`, conf); renameSync(`${file}.tmp`, file); }
+  } catch { /* dossier de données en lecture seule : la configuration précédente reste en place */ }
 }
 const today = new Date().toISOString().slice(0, 10);
 const latest = [...postMod.values()].sort().at(-1) || today;
 const totalPages = Math.max(1, Math.ceil(posts.length / PER_PAGE));
+const NOIDX = new Set(SEOON ? [
+  ...(SX.noindex.archives ? ["/archives/"] : []), ...(SX.noindex.tags ? ["/tags/", ...tags.map((t) => `/tags/${t.slug}/`)] : []),
+  ...(SX.noindex.series ? ["/series/", ...SERIES.map(([n]) => `/series/${slugify(n)}/`)] : []), ...[...posts, ...pages].filter((x) => x.seo?.noindex).map((x) => `/${x.slug}/`)] : []);
 const urls = [
   ...Array.from({ length: totalPages }, (_, i) => [pageUrl("/", i + 1), latest]),
   ["/archives/", latest], ["/tags/", latest],
@@ -769,44 +802,43 @@ const urls = [
 try { const k = readFileSync(join(DATA, "indexnow-key"), "utf8").trim(); if (/^[a-f0-9]{32}$/.test(k)) writeFileSync(join(OUT, `${k}.txt`), k); } catch { /* IndexNow non configuré */ }
 writeFileSync(join(OUT, "sitemap.xml"), `<?xml version="1.0" encoding="utf-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:xhtml="http://www.w3.org/1999/xhtml">
-${urls.map(([u, d]) => { const p = posts.find((x) => `/${x.slug}/` === u), img = p && hasMedia(p.image) ? `<image:image><image:loc>${SITE.url}/media/${p.image}</image:loc></image:image>` : ""; const m = u.match(/^\/(?:([a-z]{2,3}(?:-[a-z]{2,4})?)\/)?([a-z0-9-]+)\/$/), all = m ? alternates(m[2]) : [], alt = all.some((y) => y.path === u) ? all : [], x = alt.length ? alt.map((a) => `<xhtml:link rel="alternate" hreflang="${a.lang}" href="${SITE.url}${a.path}"/>`).join("") + `<xhtml:link rel="alternate" hreflang="x-default" href="${SITE.url}/${m[2]}/"/>` : ""; return `<url><loc>${SITE.url}${u}</loc><lastmod>${d}</lastmod>${x}${img}</url>`; }).join("\n")}
+${urls.filter(([u]) => !NOIDX.has(u)).map(([u, d]) => { const p = posts.find((x) => `/${x.slug}/` === u), img = p && hasMedia(p.image) ? `<image:image><image:loc>${SITE.url}/media/${p.image}</image:loc></image:image>` : ""; const m = u.match(/^\/(?:([a-z]{2,3}(?:-[a-z]{2,4})?)\/)?([a-z0-9-]+)\/$/), all = m ? alternates(m[2]) : [], alt = all.some((y) => y.path === u) ? all : [], x = alt.length ? alt.map((a) => `<xhtml:link rel="alternate" hreflang="${a.lang}" href="${SITE.url}${a.path}"/>`).join("") + `<xhtml:link rel="alternate" hreflang="x-default" href="${SITE.url}/${m[2]}/"/>` : ""; return `<url><loc>${SITE.url}${u}</loc><lastmod>${d}</lastmod>${x}${img}</url>`; }).join("\n")}
 </urlset>
 `);
 
-const AI_BOTS = ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User", "Claude-SearchBot", "PerplexityBot", "Google-Extended", "Applebot-Extended", "CCBot", "Bytespider", "Amazonbot", "cohere-ai", "Meta-ExternalAgent", "MistralAI-User"];
 const DISALLOW = "Disallow: /admin/\nDisallow: /api/\nDisallow: /recherche/\nDisallow: /relecture/";
 if (ADS) writeFileSync(join(OUT, "ads.txt"), `google.com, ${ADS.client.replace("ca-", "")}, DIRECT, f08c47fec0942fa0\n`);
 // Cohérence avec le WAF : les robots que vous refusez dans l'administration sont aussi déclarés « Disallow: / » (jetons robots seuls inclus : Google-Extended, Applebot-Extended)
 const WAF_BLOCKED = new Set(robotsBlocked(getWaf()).map((b) => b.toLowerCase()));
-const botBlock = (b) => `User-agent: ${b}\n${WAF_BLOCKED.has(b.toLowerCase()) ? "Disallow: /" : `Allow: /\n${DISALLOW}`}\n`;
+const botPolicy = (b) => (SEOON ? SX.geo.bots[b] : undefined);   // « allow » / « block » forcés dans Référencement ; sinon on suit le pare-feu
+const botBlock = (b) => `User-agent: ${b}\n${botPolicy(b) === "block" || (botPolicy(b) !== "allow" && WAF_BLOCKED.has(b.toLowerCase())) ? "Disallow: /" : `Allow: /\n${DISALLOW}`}\n`;
 const EXTRA_BLOCKED = [...WAF_BLOCKED].filter((b) => !AI_BOTS.some((x) => x.toLowerCase() === b));
-writeFileSync(join(OUT, "robots.txt"), `User-agent: *\n${DISALLOW}\n\n${AI_BOTS.map(botBlock).join("\n")}${EXTRA_BLOCKED.length ? `\n${EXTRA_BLOCKED.map(botBlock).join("\n")}` : ""}\nSitemap: ${SITE.url}/sitemap.xml\n`);
+writeFileSync(join(OUT, "robots.txt"), `User-agent: *\n${DISALLOW}${SEOON && SX.robotsExtra ? `\n${SX.robotsExtra}` : ""}\n\n${(SEOON ? AI_BOTS : AI_BOTS.filter((b) => WAF_BLOCKED.has(b.toLowerCase()))).map(botBlock).join("\n")}${EXTRA_BLOCKED.length ? `\n${EXTRA_BLOCKED.map(botBlock).join("\n")}` : ""}\nSitemap: ${SITE.url}/sitemap.xml\n`);
 
-for (const it of [...posts, ...pages]) {
+for (const it of GEO.markdown ? [...posts, ...pages].filter(listed) : []) {
   const head = [`# ${it.title}`, "", `URL: ${SITE.url}/${it.slug}/`, it.kind === "post" ? `Date: ${it.date}` : "", it.kind === "post" && postMod.get(it.slug) ? `Mis à jour: ${postMod.get(it.slug)}` : "", it.tags?.length ? `Tags: ${it.tags.join(", ")}` : "", `Auteur: ${author}`, ""].filter((x, i, a) => x || (i > 0 && a[i - 1] !== "")).join("\n");
   mkdirSync(join(OUT, it.slug), { recursive: true });
   writeFileSync(join(OUT, it.slug, "index.md"), `${head}\n${it.description ? `> ${it.description}\n\n` : ""}${it.body.replace(/<!--more-->/g, "")}\n`);
 }
-writeFileSync(join(OUT, "llms.txt"), `# ${SITE.title}
+if (GEO.llms) writeFileSync(join(OUT, "llms.txt"), `# ${SITE.title}
 
 > ${SITE.description}
 
 Auteur : ${author}. Langue : ${SITE.lang}. Site : ${SITE.url}/
-
+${SEOON && SX.geo.intro ? `\n${SX.geo.intro}\n` : ""}
 ## Articles
-${posts.map((p) => `- [${p.title}](${SITE.url}/${p.slug}/index.md): ${p.description || p.excerpt || p.tags.join(", ")}`).join("\n")}
+${posts.filter(listed).map((p) => `- [${p.title}](${SITE.url}/${p.slug}/${GEO.markdown ? "index.md" : ""}): ${(SEOON && p.seo?.description) || p.description || p.excerpt || p.tags.join(", ")}`).join("\n")}
 
 ## Pages
-${pages.map((p) => `- [${p.title}](${SITE.url}/${p.slug}/index.md)`).join("\n") || "- (aucune)"}
+${pages.filter(listed).map((p) => `- [${p.title}](${SITE.url}/${p.slug}/${GEO.markdown ? "index.md" : ""})`).join("\n") || "- (aucune)"}
 ${ALBUMS.length ? `\n## Albums\n${ALBUMS.map((a) => `- [${a.title}](${SITE.url}/albums/${a.slug}/): ${a.images.length} photo(s)${a.description ? `, ${a.description}` : ""}`).join("\n")}\n` : ""}
 ## Optionnel
-- [Contenu complet](${SITE.url}/llms-full.txt)
-- [Flux RSS](${SITE.url}/feed.xml)
+${GEO.full ? `- [Contenu complet](${SITE.url}/llms-full.txt)\n` : ""}- [Flux RSS](${SITE.url}/feed.xml)
 - [Plan du site](${SITE.url}/sitemap.xml)
 `);
-writeFileSync(join(OUT, "llms-full.txt"), `# ${SITE.title}\n\n> ${SITE.description}\n\n` + [
-  ...posts.map((p) => `---\n\n# ${p.title}\nURL: ${SITE.url}/${p.slug}/\nDate: ${p.date}\nTags: ${p.tags.join(", ")}\n\n${p.body}\n`),
-  ...pages.map((p) => `---\n\n# ${p.title}\nURL: ${SITE.url}/${p.slug}/\n\n${p.body}\n`),
+if (GEO.full) writeFileSync(join(OUT, "llms-full.txt"), `# ${SITE.title}\n\n> ${SITE.description}\n\n` + [
+  ...posts.filter(listed).map((p) => `---\n\n# ${p.title}\nURL: ${SITE.url}/${p.slug}/\nDate: ${p.date}\nTags: ${p.tags.join(", ")}\n\n${p.body}\n`),
+  ...pages.filter(listed).map((p) => `---\n\n# ${p.title}\nURL: ${SITE.url}/${p.slug}/\n\n${p.body}\n`),
 ].join("\n"));
 
 // ---------- Contrôle qualité : accessibilité, SEO, liens internes (rapport affiché dans l'admin) ----------
@@ -838,7 +870,7 @@ for (const p of [...listItems("post", { drafts: true }), ...pages]) {
 if (!PREVIEW) try { mkdirSync(DATA, { recursive: true }); writeFileSync(join(DATA, "lint.json"), JSON.stringify({ when: new Date().toISOString(), issues })); } catch { /* rapport facultatif */ }
 
 // ---------- Hébergement mutualisé : en-têtes de cache via .htaccess (inutile et ignoré avec nginx : les fichiers cachés y sont refusés) ----------
-{ const ec = edgeConfig(ROOT); if (hostingOf(ec, ROOT) === "shared") writeFileSync(join(OUT, ".htaccess"), htaccess(ec)); }
+{ const ec = edgeConfig(ROOT); if (hostingOf(ec, ROOT) === "shared") writeFileSync(join(OUT, ".htaccess"), htaccess(ec) + (SEOON ? renderApache(LIVE) : "")); }
 
 // ---------- Pré-compression gzip (servie par nginx gzip_static) ----------
 const GZ_LEVEL = (() => { try { const l = JSON.parse(readFileSync(join(ROOT, "config", "edge.json"), "utf8")).nginx?.gzipLevel; return Number.isInteger(l) && l >= 4 && l <= 9 ? l : 9; } catch { return 9; } })();

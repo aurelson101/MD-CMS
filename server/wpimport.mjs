@@ -265,7 +265,7 @@ export function createWpImport(D) {
 <label class="chk"><input type="checkbox" name="private"> <span>Contenus privés<br><small class="muted">Importés comme brouillons.</small></span></label>
 <label class="chk"><input type="checkbox" name="images" checked> <span>Copier les images dans la médiathèque<br><small class="muted">Converties en WebP, métadonnées (GPS…) supprimées. Image à la une récupérée.</small></span></label>
 <label class="chk"><input type="checkbox" name="comments" checked> <span>Commentaires approuvés<br><small class="muted">L'adresse e-mail des auteurs n'est pas conservée.</small></span></label>
-<label class="chk"><input type="checkbox" name="redirects" checked> <span>Rediriger les anciennes adresses<br><small class="muted">Par exemple /2021/05/mon-article/ vers /mon-article/ : le référencement est conservé.</small></span></label>
+<label class="chk"><input type="checkbox" name="redirects" checked> <span>Rediriger les anciennes adresses<br><small class="muted">Par exemple /2021/05/mon-article/ vers /mon-article/ : le référencement est conservé. Avec le plugin SEO &amp; GEO (actif), ce sont de vrais codes 301.</small></span></label>
 <label class="chk"><input type="checkbox" name="allDraft"> <span>Tout importer en brouillon<br><small class="muted">Pour relire avant de publier.</small></span></label>
 </div>
 <label hidden>Reprendre un menu WordPress<select name="menu" id="wp-menu"><option value="">Ne pas toucher au menu actuel</option></select><small class="muted">Remplace le menu du site (l'ancien est gardé dans config/menu.avant-wordpress.json). Seuls les contenus importés ou déjà présents sont repris.</small></label>

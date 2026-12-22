@@ -15,6 +15,7 @@ server {
     server_tokens off;
     access_log /var/log/nginx/blog.example.com.access.log;
     include /etc/nginx/snippets/blog-waf-server.conf;   # WAF (mode piloté depuis l'administration)
+    include /etc/nginx/snippets/blog-redirects-server.conf;  # Redirections 301/302/410 (administration : SEO & GEO, plugin)
     include /etc/nginx/snippets/blog-edge-server.conf;  # Cache-Control des pages/images, IP réelle derrière un CDN (administration : Cache et CDN)
 
     ssl_certificate /etc/letsencrypt/live/blog.example.com/fullchain.pem;

@@ -69,7 +69,7 @@ export const MESSAGES = {
 // Rôles : l'administrateur a tous les droits ; l'éditeur gère le contenu ; le modérateur gère les commentaires
 export const ROLES = { admin: "Administrateur", editor: "Éditeur", moderator: "Modérateur" };
 export const ROLE_AREAS = {
-  editor: new Set(["dashboard", "posts", "pages", "media", "albums", "quality", "feedback", "stats", "preview", "publish", "profile", "avatar", "search", "passkey"]),
+  editor: new Set(["seo", "dashboard", "posts", "pages", "media", "albums", "quality", "feedback", "stats", "preview", "publish", "profile", "avatar", "search", "passkey"]),
   moderator: new Set(["dashboard", "comments", "feedback", "readers", "profile", "avatar", "search", "passkey"]),
 };
 export const canArea = (user, area) => user?.role === "admin" || Boolean(ROLE_AREAS[user?.role]?.has(area));
@@ -255,6 +255,7 @@ ${isNew && post ? `<label class="f tplsel"><span>Modèle d'article</span><select
 <div class="statusline"><span id="wc">0 mot</span><span id="saved" class="muted"></span><span id="upstatus" class="muted"></span></div>
 </div>
 <aside class="ed-side">
+${extra.seoPanel || ""}
 <details open><summary>Qualité <span id="q-badge" class="pill"></span></summary><ul id="q-list" class="qlist" aria-live="polite"></ul></details>
 <details open><summary>Réglages</summary><div class="stack">
 ${field("Adresse (slug)", `<input name="slug" id="slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="80" value="${esc(it.slug)}"${isNew ? "" : " readonly"}>`, isNew ? "Générée depuis le titre, modifiable." : "Non modifiable après création.")}

@@ -1,0 +1,70 @@
+# SEO & GEO (plugin)
+
+Rubrique **Contenu → Référencement** de l'administration. Plugin livré avec MD-CMS, **actif par défaut** : il reprend ce que le cœur faisait déjà (balisage, plan du site, `llms.txt`, redirections) et y ajoute ce qu'on attend d'un Yoast ou d'un Rank Math. Désactivable dans [Extensions](EXTENSIONS.md) : le site garde alors le titre, la description, le `canonical` et l'Open Graph, mais plus de balisage JSON-LD, de fichiers pour les IA ni de redirections.
+
+## Dans l'éditeur
+
+Un panneau **SEO & GEO** apparaît dans la colonne de droite, pour les articles et les pages :
+
+| Champ | Effet |
+| --- | --- |
+| **Requête principale** | Le mot ou l'expression visé. Active l'analyse complète. |
+| **Titre SEO** | Titre de l'onglet et de Google. Vide : modèle du site (`%title% — %site%`). Variables : `%title%`, `%site%`, `%sep%`. |
+| **Méta description** | Texte sous le titre dans Google. Vide : résumé, sinon extrait automatique. |
+| Canonique, image de partage, type de balisage, `noindex`, `nofollow` | Dans « Options avancées ». |
+
+L'**aperçu Google** se met à jour à la frappe. L'analyse, calculée par le serveur (un seul moteur) une seconde après la dernière frappe, donne trois notes sur 100 :
+
+- **Référencement** : requête dans le titre, la méta description, l'adresse, le premier paragraphe, un sous-titre et un texte alternatif ; densité (0,5 à 2,5 %) ; longueur du titre et de la description ; contenu assez long ; liens internes et sortants ; images et textes alternatifs ; **cannibalisation** (même requête qu'un autre contenu) ; titres et descriptions en double.
+- **Lisibilité** : longueur moyenne des phrases, part de phrases de plus de 25 mots, mots de liaison, débuts de phrase répétés, longueur des paragraphes, sous-titre au moins tous les 300 mots. Listes de mots de liaison en français et en anglais.
+- **Moteurs IA (GEO)** : réponse directe dans le premier paragraphe, sous-titres en questions, listes ou tableaux, sources citées, fraîcheur, description écrite à la main.
+
+Les champs sont enregistrés dans le front matter (`seo_title`, `seo_description`, `seo_keyword`, `seo_canonical`, `seo_noindex`, `seo_nofollow`, `seo_image`, `seo_type`). Des fichiers Markdown écrits à la main avec ces clés fonctionnent. Plugin désactivé, les champs restent dans les fichiers : un enregistrement depuis l'éditeur ne les efface pas.
+
+## Les onglets
+
+- **Tableau de bord** : notes moyennes, contenus sans méta description ou sans requête, titres en double, boucles de redirection, présence de `sitemap.xml`, `robots.txt`, `llms.txt`, et les 10 contenus à améliorer en premier.
+- **Contenus** : titre SEO, méta description et requête de tous les contenus dans un seul tableau, avec les valeurs automatiques en grisé. Seuls les champs modifiés sont réécrits ; statut, date et tags ne bougent pas, et la version précédente reste dans l'historique.
+- **Redirections** : voir ci-dessous.
+- **Réglages** : modèle de titre et séparateur, titre et description de l'accueil, `noindex` des pages de tags, d'archives et de séries (elles quittent aussi le plan du site), compte X, image de partage par défaut, type de balisage, balisage `FAQPage` (articles avec au moins 2 sous-titres en question).
+- **Moteurs IA (GEO)** : publication de `llms.txt`, `llms-full.txt` et des versions Markdown (`/mon-article/index.md`) ; présentation ajoutée en tête de `llms.txt` ; politique par robot d'IA (suivre le pare-feu, autoriser, bloquer) ; règles `robots.txt` supplémentaires.
+
+Un contenu en `noindex` est retiré du plan du site, de `llms.txt`, de `llms-full.txt` et des versions Markdown.
+
+## Redirections
+
+Codes pris en charge : **301** et **308** (définitives), **302** et **307** (temporaires), **410** (supprimé). Portée : une adresse, ou « tout ce qui commence ainsi ».
+
+Une règle est refusée si :
+
+- l'origine est une page qui existe (la rediriger la rendrait inaccessible) ou une adresse réservée (`/admin/`, `/api/`, `/media/`, `/relecture/`, `/.well-known/`…) ;
+- la destination n'est ni un chemin, ni une adresse `https://` simple (pas d'espace, de `$`, de `;`) ;
+- elle crée une **boucle** (A → B → A). Les **chaînes** (A → B → C) sont acceptées et signalées.
+
+Les règles venues de **Réglages → Redirections** et de l'**import WordPress** s'appliquent aussi ; le bouton « Reprendre dans le plugin » les rend modifiables. L'import et l'export CSV (`ancienne,nouvelle,code,portée,note`) sont dans l'onglet. Le champ « Tester une adresse » affiche la suite des étapes.
+
+### Comment la redirection est réellement servie
+
+À chaque génération du site, trois sorties sont produites à partir des mêmes règles :
+
+1. **Pages de redirection** (`<meta http-equiv="refresh">` + `canonical`) : fonctionnent sur n'importe quel hébergement statique, mais ce n'est pas un code HTTP.
+2. **Serveur dédié (nginx)** : le blog écrit `data/seo/redirects-server.conf`. Une unité systemd root (`md-cms-redirects.path`) lance `blog-redirects-apply`, qui **valide** le fichier (grammaire fermée : seules `location = /chemin { return 301 /cible; }` et ses variantes sont acceptées, jamais d'adresse réservée ni de cible `//hôte`), copie dans `/etc/nginx/snippets/blog-redirects-server.conf`, lance `nginx -t`, recharge, et **restaure l'ancienne version** en cas d'échec. L'état s'affiche dans l'onglet.
+3. **Hébergement mutualisé (Apache, LiteSpeed)** : des lignes `RedirectMatch` sont ajoutées au `.htaccess` généré. Un fichier `_redirects` est aussi produit pour Netlify ou Cloudflare Pages.
+
+Une règle dont la destination n'existe pas (brouillon non publié) est ignorée jusqu'à publication. Seules les adresses composées de `A-Z a-z 0-9 . _ ~ - /` passent par nginx ; les autres (accents encodés) restent aux pages de redirection.
+
+### Installation sur un serveur existant
+
+À installer à la main (adaptez les chemins de `deploy/blog-redirects-apply.sh` si besoin) :
+
+```sh
+sudo install -m 755 deploy/blog-redirects-apply.sh /usr/local/sbin/blog-redirects-apply
+sudo install -m 644 deploy/md-cms-redirects.{path,service} /etc/systemd/system/
+sudo install -m 644 deploy/md-cms.nginx /etc/nginx/sites-available/<domaine>   # contient l'inclusion du snippet
+sudo /usr/local/sbin/blog-redirects-apply        # crée le snippet vide, indispensable avant nginx -t
+sudo systemctl daemon-reload && sudo systemctl enable --now md-cms-redirects.path
+```
+
+## Personnaliser la note
+
+Les notes sont calculées dans `lib/seo.mjs`, fonction `overallScore()` : par défaut, chaque vérification pèse autant (bon = 1, moyen = 0,5, mauvais = 0). `WEIGHTS` permet d'en faire peser certaines davantage.

@@ -114,6 +114,43 @@ if (body && preview) {
   };
   form.addEventListener("input", () => { clearTimeout(renderQuality.t); renderQuality.t = setTimeout(renderQuality, 400); });
   renderQuality();
+  // SEO & GEO (plugin) : aperçu Google immédiat, analyse complète demandée au serveur (un seul moteur, jamais de innerHTML)
+  const seoBox = $("#seo-box");
+  if (seoBox) {
+    const f = form.elements, kwF = $("#seo-kw"), stF = $("#seo-title"), sdF = $("#seo-desc"), list = $("#seo-list"), badge = $("#seo-badge"), d = seoBox.dataset;
+    const fill = (t) => t.replace(/%title%/g, title.value.trim() || "Titre").replace(/%site%/g, d.site).replace(/%sep%/g, d.sep).replace(/\s{2,}/g, " ").trim();
+    const auto = () => body.value.replace(/[#>*_`\[\]()!|-]/g, " ").replace(/\s+/g, " ").trim();
+    const cut = (t, n) => (t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, "") + "…" : t);
+    const serp = () => {
+      const t = fill(stF.value.trim() || d.tpl), desc = sdF.value.trim() || (f.description ? f.description.value.trim() : "") || auto();
+      $("#serp-t").textContent = cut(t, 60);
+      $("#serp-u").textContent = d.url.replace(/^https?:\/\//, "") + " › " + (f.slug ? f.slug.value : "");
+      $("#serp-d").textContent = cut(desc, 160);
+      const tn = $("#seo-title-n"), dn = $("#seo-desc-n"); if (tn) tn.textContent = "(" + t.length + " / 60)"; if (dn) dn.textContent = "(" + desc.length + " / 160)";
+    };
+    const MARK = { good: "✓ ", ok: "◐ ", bad: "✕ ", info: "ℹ " }, CLS = { good: "ok", ok: "warn", bad: "bad", info: "info" }, GROUP = { seo: "Référencement", read: "Lisibilité", geo: "Moteurs IA" };
+    let seq = 0;
+    const analyse = async () => {
+      const me = ++seq;
+      try {
+        const r = await fetch("/admin/seo/analyse", { method: "POST", headers: { "x-csrf": csrf, "content-type": "application/json" }, body: JSON.stringify({
+          slug: f.slug ? f.slug.value : "", kind: seoBox.dataset.kind, title: title.value, body: body.value, description: f.description ? f.description.value : "", date: f.date ? f.date.value : "", checked: f.checked ? f.checked.value : "", image: f.image ? f.image.value : "",
+          seo: { keyword: kwF.value, title: stF.value, description: sdF.value, canonical: f.seo_canonical ? f.seo_canonical.value : "", noindex: f.seo_noindex ? f.seo_noindex.checked : false, nofollow: f.seo_nofollow ? f.seo_nofollow.checked : false, image: f.seo_image ? f.seo_image.value : "", type: f.seo_type ? f.seo_type.value : "" } }) });
+        if (me !== seq || !r.ok) return;
+        const j = await r.json(); if (me !== seq) return;
+        badge.replaceChildren(...["seo", "read", "geo"].map((g) => el("span", { className: "pill " + CLS[j.level[g]], title: GROUP[g], textContent: { seo: "SEO", read: "Lis.", geo: "IA" }[g] + " " + j.score[g] })));
+        const items = [];
+        for (const g of ["seo", "read", "geo"]) {
+          items.push(el("li", { className: "grp", textContent: GROUP[g] + " — " + j.score[g] + "/100" }));
+          for (const c of j.checks.filter((x) => x.group === g)) items.push(el("li", { className: CLS[c.level], textContent: MARK[c.level] + c.text }));
+        }
+        list.replaceChildren(...items);
+      } catch { /* hors ligne : l'aperçu reste affiché */ }
+    };
+    serp(); analyse();
+    let t1; form.addEventListener("input", () => { serp(); clearTimeout(t1); t1 = setTimeout(analyse, 900); });
+    form.addEventListener("change", () => { clearTimeout(t1); t1 = setTimeout(analyse, 200); });
+  }
   let lastTried = "";
   const autoImport = async () => {
     const found = body.value.match(new RegExp(EXT.source, "gim")) || [];
