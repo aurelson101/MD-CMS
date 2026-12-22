@@ -123,6 +123,8 @@ test("Redirections : sortie nginx (formes avec et sans « / »), Apache, _redire
   assert.match(n, /^location \^~ \/cat\/ \{ return 302 \/; \}$/m); assert.match(n, /return 308 https:\/\/exemple\.org\/x\?y=1; \}$/m); assert.doesNotMatch(n, /%C3/, "les adresses encodées restent aux pages de redirection");
   const a = S.renderApache(rules); assert.match(a, /<IfModule mod_alias\.c>/); assert.match(a, /RedirectMatch 301 \^\/2021\/vieux\/\?\$ \/nouveau\//); assert.match(a, /RedirectMatch gone \^\/gone\/\?\$/); assert.match(a, /RedirectMatch 302 \^\/cat\/ \//);
   assert.match(S.renderUnderscore(rules), /^\/2021\/vieux\/ \/nouveau\/ 301$/m);
+  assert.match(S.toCsv([S.checkRule({ from: "/a/", to: "/b/", note: "=HYPERLINK(\"http://x\")" })]), /,"'=HYPERLINK/, "formule neutralisée (injection CSV)");
+  assert.match(S.toCsv([S.checkRule({ from: "/a/", to: "/b/", note: "@SUM(1)" })]), /,'@SUM\(1\)$/m);
   const csv = S.toCsv([S.checkRule({ from: "/a/", to: "/b/", note: 'dit "oui", puis non' })]), back = S.parseCsv(csv);
   assert.deepEqual(back[1], ["/a/", "/b/", "301", "exact", 'dit "oui", puis non']); assert.deepEqual(S.parseCsv('x,"a\nb",c\n\n')[0], ["x", "a\nb", "c"]);
 });

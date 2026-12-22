@@ -773,7 +773,8 @@ for (const r of RULES) {
   const to = esc(r.to), abs = esc(r.to.startsWith("/") ? SITE.url + r.to : r.to);
   write(r.from, `<!doctype html><html lang="${SITE.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page déplacée</title><meta name="robots" content="noindex"><link rel="canonical" href="${abs}"><meta http-equiv="refresh" content="0; url=${to}"></head><body><p>Cette page a été déplacée : <a href="${to}">${to}</a></p></body></html>\n`);
 }
-if (SEOON && LIVE.length) writeFileSync(join(OUT, "_redirects"), renderUnderscore(LIVE));      // Netlify, Cloudflare Pages
+// Netlify, Cloudflare Pages : jamais sur un serveur nginx piloté par le blog (le fichier y serait public et inutile)
+if (SEOON && LIVE.length && hostingOf(edgeConfig(ROOT), ROOT) !== "server") writeFileSync(join(OUT, "_redirects"), renderUnderscore(LIVE));
 // Vrais 301 sur un serveur dédié : fichier lu par l'assistant root (deploy/blog-redirects-apply.sh), qui le valide puis recharge nginx. Plugin désactivé : fichier vidé.
 if (!PREVIEW) {
   try {
