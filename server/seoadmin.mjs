@@ -1,6 +1,6 @@
 // Rubrique « SEO & GEO » (plugin livré, administrateur) : tableau de bord, titres et descriptions en lot, redirections (vrais 301), réglages, moteurs IA.
 // L'éditeur d'articles appelle aussi /admin/seo/analyse (éditeurs compris) pour l'aperçu Google et l'analyse en direct.
-import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, renameSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { ROOT, DATA, getSite, getMediaMeta } from "../lib/config.mjs";
@@ -52,12 +52,14 @@ ${chk("seo_nofollow", s.nofollow, "Ne pas suivre les liens (nofollow)")}
   }
 
   // ---------- Analyse en direct (éditeur) ----------
-  let cache = { at: 0, others: [] };
+  // « others » (titres et descriptions des autres contenus) n'est recalculé que si un fichier a changé : relire et rendre tous les articles à chaque frappe serait coûteux sur un gros blog
+  const signature = () => { try { return ["posts", "pages"].flatMap((d) => readdirSync(join(ROOT, d)).map((n) => `${d}/${n}:${statSync(join(ROOT, d, n)).mtimeMs}`)).concat(existsSync(join(ROOT, "config", "seo.json")) ? [String(statSync(join(ROOT, "config", "seo.json")).mtimeMs)] : []).join("|"); } catch { return String(Date.now()); } };
+  let cache = { sig: "", others: [] };
   async function analyseApi(req, res, s) {
     if (!csrfOk(req, s, null)) return json(res, 403, { error: "csrf" });
     let d; try { d = JSON.parse((await readBody(req, 400_000)).toString("utf8")); } catch { return json(res, 400, { error: "requête illisible" }); }
     const cfg = getSeo(), site = getSite(), body = String(d.body || "").slice(0, 200_000), kind = d.kind === "page" ? "page" : "post";
-    if (Date.now() - cache.at > 10_000) cache = { at: Date.now(), others: othersOf(everything(), cfg, site) };
+    const sig = signature(); if (sig !== cache.sig) cache = { sig, others: othersOf(everything(), cfg, site) };
     const it = { slug: oneLine(d.slug, 80), kind, title: oneLine(d.title), description: oneLine(d.description, 300), excerpt: oneLine(body.replace(/[#>*_`[\]()!|-]/g, " "), 240), body, seo: cleanSeo({ seo: d.seo || {} }), image: coverName(d.image), date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? d.date : todayParis(), checked: /^\d{4}-\d{2}-\d{2}$/.test(d.checked || "") ? d.checked : "", changes: [] };
     const r = analyse(it, { cfg, site, others: cache.others }), m = resolveMeta(it, cfg, site);
     return json(res, 200, { ...r, title: m.title, description: m.description });

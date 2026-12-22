@@ -87,6 +87,14 @@ test("Analyse : lisibilité (phrases longues, mots de liaison, débuts répété
   assert.equal(S.overallScore([]), 0); assert.equal(S.overallScore([{ id: "a", level: "info" }]), 0); assert.equal(S.overallScore([{ id: "a", level: "good" }, { id: "b", level: "bad" }]), 50);
 });
 
+test("Robustesse : texte hostile (200 000 accents graves, blocs jamais fermés, listes de titres) analysé en moins d'une seconde ; blocs de code retirés correctement", () => {
+  for (const [nom, body] of [["backticks", "`".repeat(200_000)], ["fences ouvertes", "```\n".repeat(50_000)], ["titres", "## a\n".repeat(40_000)], ["phrases", "a! ".repeat(60_000)]]) {
+    const t = Date.now(); const r = S.analyse(item({ body, seo: { keyword: "a" } }), { site: SITE }); assert.ok(Date.now() - t < 1000, `${nom} : ${Date.now() - t} ms`); assert.ok(r.score.seo >= 0);
+  }
+  assert.equal(S.stripFences("avant\n```bash\n# commentaire\n```\naprès\n~~~\n## dans le code\n~~~~\nfin"), "avant\naprès\nfin", "fences ``` et ~~~, clôture plus longue acceptée");
+  assert.equal(S.stripFences("a\n```\nx\n~~~\ny\n```\nb"), "a\nb", "une clôture d'un autre type ne ferme pas le bloc");
+  assert.equal(S.textStats("```\n# non titre\n```\n## Vrai titre\n\nTexte.").headings.length, 1);
+});
 test("FAQ : un titre en question suivi de sa réponse ; réponses trop courtes et code ignorés", () => {
   const f = S.faqOf("## Qu'est-ce que le PQC ?\n\nLa cryptographie post-quantique résiste aux ordinateurs quantiques.\n\n## Un titre sans question\n\nTexte.\n\n### Comment migrer ?\n\n```bash\nopenssl\n```\n\n## Pourquoi maintenant ?\n\nParce que les données interceptées aujourd'hui seront déchiffrées demain.");
   assert.deepEqual(f.map((x) => x.q), ["Qu'est-ce que le PQC ?", "Pourquoi maintenant ?"]); assert.match(f[0].a, /résiste/);

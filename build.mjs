@@ -18,7 +18,7 @@ import { robotsBlocked } from "./waf/bots.mjs";
 import { htaccess, hostingOf, edgeConfig } from "./edge/htaccess.mjs";
 import { loadActiveTheme, loadTheme, DEFAULT_THEME, copyThemeAssets } from "./lib/themes.mjs";
 import { isActive as pluginOn } from "./lib/plugins.mjs";
-import { getSeo, resolveMeta, faqOf, allRules, renderNginx, renderApache, renderUnderscore, AI_BOTS } from "./lib/seo.mjs";
+import { getSeo, resolveMeta, faqOf, stripFences, allRules, renderNginx, renderApache, renderUnderscore, AI_BOTS } from "./lib/seo.mjs";
 
 process.chdir(ROOT);
 const SITE = getSite();
@@ -849,7 +849,7 @@ for (const p of [...listItems("post", { drafts: true }), ...pages]) {
   const where = `${p.kind === "post" ? "Article" : "Page"} « ${p.title} »${p.draft ? " (brouillon)" : p.scheduled ? " (programmé)" : ""}`;
   const add = (level, msg) => issues.push({ level, where, msg, slug: p.slug, kind: p.kind });
   // Les blocs de code et le code en ligne ne sont pas du texte d'article : un « # commentaire » shell n'est pas un titre.
-  const prose = p.body.replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ {0,3}\1[^\n]*$/gm, "").replace(/`[^`\n]*`/g, "");
+  const prose = stripFences(p.body).replace(/`[^`\n]*`/g, "");
   if (!p.description) add("info", "Pas de résumé : un extrait automatique est utilisé.");
   if (p.kind === "post" && !p.tags.length) add("info", "Aucun tag : l'article n'apparaît dans aucune page de tag.");
   if (p.kind === "post" && p.text.split(" ").length < 120) add("info", "Contenu court (moins de 120 mots) : faible valeur pour le référencement.");
