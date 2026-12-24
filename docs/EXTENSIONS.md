@@ -4,7 +4,7 @@ Rubrique **Extensions** de l'administration (administrateur uniquement).
 
 ## Plugins livrés
 
-Un plugin livré est du code du dépôt, relu et testé avec le reste de MD-CMS. Il est **désactivé tant que vous ne l'activez pas** : désactivé, il n'ajoute aucune entrée de menu, ses adresses répondent « 404 » et ses envois de fichiers sont refusés. L'état est mémorisé dans `config/plugins.json`.
+Un plugin livré est du code du dépôt, relu et testé avec le reste de MD-CMS. La plupart sont **actifs par défaut** (voir le tableau), l'import WordPress est à activer. Un plugin désactivé n'ajoute aucune entrée de menu, ses adresses répondent « 404 » et ses envois de fichiers sont refusés. L'état est mémorisé dans `config/plugins.json`.
 
 | Plugin | Rôle | Par défaut |
 | --- | --- | --- |
