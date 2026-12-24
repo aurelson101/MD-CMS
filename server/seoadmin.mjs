@@ -8,10 +8,10 @@ import { esc } from "../lib/markdown.mjs";
 import { listItems, todayParis, coverName } from "../lib/content.mjs";
 import { isActive } from "../lib/plugins.mjs";
 import { hostingOf, edgeConfig } from "../edge/htaccess.mjs";
-import { orphans as findOrphans, SEO_ID, AI_BOTS, SCHEMA_TYPES, CODES, getSeo, saveSeo, cleanSeo, analyse, resolveMeta, seoTitle, getRules, saveRules, allRules, checkRule, analyseChains, toCsv, parseCsv, normFrom } from "../lib/seo.mjs";
+import { orphans as findOrphans, monitor404, getIgnored404, saveIgnored404, SEO_ID, AI_BOTS, SCHEMA_TYPES, CODES, getSeo, saveSeo, cleanSeo, analyse, resolveMeta, seoTitle, getRules, saveRules, allRules, checkRule, analyseChains, toCsv, parseCsv, normFrom } from "../lib/seo.mjs";
 
-const MSG = { saved: "Réglages enregistrés, site régénéré.", rows: "Modifications enregistrées, site régénéré.", add: "Redirection enregistrée, site régénéré.", del: "Redirection supprimée, site régénéré.", imp: "Import terminé, site régénéré.", adopt: "Anciennes règles reprises dans le plugin, site régénéré." };
-const TABS = [["", "Tableau de bord"], ["contenus", "Contenus"], ["redirections", "Redirections"], ["reglages", "Réglages"], ["geo", "Moteurs IA (GEO)"]];
+const MSG = { saved: "Réglages enregistrés, site régénéré.", rows: "Modifications enregistrées, site régénéré.", add: "Redirection enregistrée, site régénéré.", del: "Redirection supprimée, site régénéré.", imp: "Import terminé, site régénéré.", nf: "Redirection créée, site régénéré.", nfign: "Adresse ignorée.", nfres: "Adresse remise dans la liste.", adopt: "Anciennes règles reprises dans le plugin, site régénéré." };
+const TABS = [["", "Tableau de bord"], ["contenus", "Contenus"], ["redirections", "Redirections"], ["404", "Erreurs 404"], ["reglages", "Réglages"], ["geo", "Moteurs IA (GEO)"]];
 const level = (l) => (l === "good" ? "ok" : l === "ok" ? "warn" : "bad");
 const pill = (label, n, lv) => `<span class="pill ${level(lv)}" title="${esc(label)}">${esc(label)} ${n}</span>`;
 const oneLine = (s, n = 200) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
@@ -72,9 +72,10 @@ ${chk("seo_nofollow", s.nofollow, "Ne pas suivre les liens (nofollow)")}
   const dashboard = (ctx, x) => {
     const { rows } = inventory(), live = rows.filter((r) => !r.it.draft && !r.it.scheduled), n = live.length || 1, avg = (g) => Math.round(live.reduce((a, r) => a + r.res.score[g], 0) / n);
     const noDesc = live.filter((r) => !r.it.seo.description && !r.it.description).length, noKw = live.filter((r) => !r.it.seo.keyword).length, dupT = live.filter((r) => r.res.checks.some((c) => c.id === "title-unique" && c.level === "bad")).length, noidx = live.filter((r) => r.it.seo.noindex).length;
+    const nf = nf404(30), nfTodo = nf.st ? open404(nf.list).length : null;
     const rules = allRules(getSite()), { loops, chains } = analyseChains(rules), orph = findOrphans(live.map((r) => r.it)).filter((it) => it.kind === "post"), worst = [...live].sort((a, b) => a.res.score.seo - b.res.score.seo).slice(0, 10);
     const stat = (v, l, href, warn) => `<a class="card stat${warn ? " warn" : ""}" href="${href}"><strong>${v}</strong><span>${l}</span></a>`;
-    return page(ctx, "", `<div class="kpis">${stat(`${avg("seo")}<small>/100</small>`, "Note SEO moyenne", "/admin/seo/contenus", avg("seo") < 60)}${stat(`${avg("read")}<small>/100</small>`, "Lisibilité moyenne", "/admin/seo/contenus", false)}${stat(`${avg("geo")}<small>/100</small>`, "Visibilité IA moyenne", "/admin/seo/geo", false)}${stat(noDesc, "Sans méta description", "/admin/seo/contenus", noDesc > 0)}${stat(noKw, "Sans requête principale", "/admin/seo/contenus", false)}${stat(dupT, "Titres en double", "/admin/seo/contenus", dupT > 0)}${stat(rules.length, "Redirections", "/admin/seo/redirections", loops.length > 0)}${stat(noidx, "Contenus en noindex", "/admin/seo/contenus", false)}</div>
+    return page(ctx, "", `<div class="kpis">${stat(`${avg("seo")}<small>/100</small>`, "Note SEO moyenne", "/admin/seo/contenus", avg("seo") < 60)}${stat(`${avg("read")}<small>/100</small>`, "Lisibilité moyenne", "/admin/seo/contenus", false)}${stat(`${avg("geo")}<small>/100</small>`, "Visibilité IA moyenne", "/admin/seo/geo", false)}${stat(noDesc, "Sans méta description", "/admin/seo/contenus", noDesc > 0)}${stat(noKw, "Sans requête principale", "/admin/seo/contenus", false)}${stat(dupT, "Titres en double", "/admin/seo/contenus", dupT > 0)}${stat(rules.length, "Redirections", "/admin/seo/redirections", loops.length > 0)}${stat(noidx, "Contenus en noindex", "/admin/seo/contenus", false)}${nfTodo === null ? "" : stat(nfTodo, "404 à traiter (30 j)", "/admin/seo/404", nfTodo > 0)}</div>
 ${loops.length ? `<p class="flash err" role="alert">${loops.length} boucle(s) de redirection détectée(s) : <a href="/admin/seo/redirections">corrigez-les</a>.</p>` : ""}${chains.length ? `<p class="flash" role="status">${chains.length} chaîne(s) de redirection (A → B → C) : chaque étape coûte un aller-retour, <a href="/admin/seo/redirections">raccourcissez-les</a>.</p>` : ""}
 <div class="card"><h2>À améliorer en priorité</h2>${worst.length ? `<table class="tbl wide"><thead><tr><th>Contenu</th><th>Notes</th><th>Premier point à corriger</th></tr></thead><tbody>${worst.map(({ it, res }) => { const bad = res.checks.find((c) => c.level === "bad") || res.checks.find((c) => c.level === "ok"); return `<tr><td data-l="Contenu"><a href="/admin/${it.kind}s/${esc(it.slug)}">${esc(it.title)}</a></td><td data-l="Notes">${pill("SEO", res.score.seo, res.level.seo)} ${pill("Lisibilité", res.score.read, res.level.read)} ${pill("IA", res.score.geo, res.level.geo)}</td><td data-l="Point">${bad ? esc(bad.text) : "—"}</td></tr>`; }).join("")}</tbody></table>` : `<p class="muted">Aucun contenu publié.</p>`}</div>
 ${orph.length ? `<div class="card"><h2>Contenus orphelins (${orph.length})</h2><p class="muted">Aucun autre contenu ne renvoie vers eux : les moteurs et les lecteurs les découvrent mal. Ajoutez un lien depuis un article proche.</p><ul class="stack">${orph.slice(0, 10).map((it) => `<li><a href="/admin/${it.kind}s/${esc(it.slug)}">${esc(it.title)}</a> <small class="muted">/${esc(it.slug)}/</small></li>`).join("")}</ul></div>` : ""}
@@ -90,6 +91,24 @@ ${form(ctx, "contenus", `<table class="tbl wide"><thead><tr><th>Contenu</th><th>
 <td data-l="Méta description"><textarea name="d__${esc(it.slug)}" rows="2" maxlength="300" placeholder="${esc((it.description || it.excerpt).slice(0, 160))}" aria-label="Méta description de ${esc(it.title)}">${esc(it.seo.description)}</textarea></td>
 <td data-l="Requête"><input name="k__${esc(it.slug)}" maxlength="80" value="${esc(it.seo.keyword)}" aria-label="Requête principale de ${esc(it.title)}"></td>
 <td data-l="Notes">${pill("SEO", res.score.seo, res.level.seo)}<br>${pill("Lisibilité", res.score.read, res.level.read)}<br>${pill("IA", res.score.geo, res.level.geo)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">Aucun contenu.</td></tr>`}</tbody></table><p><button class="btn">Enregistrer les modifications</button></p>`, "stack")}`, x);
+  };
+
+  // ---------- Moniteur 404 : lit data/stats.json (journal nginx agrégé par scripts/stats.mjs) ----------
+  const readStats = () => { try { return JSON.parse(readFileSync(join(DATA, "stats.json"), "utf8")); } catch { return null; } };
+  const nf404 = (days = 30) => { const st = readStats(); return { st, list: st ? monitor404(st, { rules: allRules(getSite()), existing: [...existingPaths()], ignored: getIgnored404(), days }) : [] }; };
+  const open404 = (list) => list.filter((x) => !x.probe && !x.ignored && !x.rule);
+  const notFound = (ctx, q, x) => {
+    const days = [7, 30, 90].includes(Number(q.get("d"))) ? Number(q.get("d")) : 30, showProbes = q.get("probes") === "1", { st, list } = nf404(days);
+    const todo = open404(list), done = list.filter((r) => !r.probe && !r.ignored && r.rule), probes = list.filter((r) => r.probe && !r.ignored), ign = list.filter((r) => r.ignored);
+    const row = (r) => `<tr><td data-l="Adresse"><code>${esc(r.path)}</code></td><td data-l="Visites">${r.hits}</td><td data-l="Dernière">${esc(r.last)}</td><td data-l="Action">${r.rule ? `<span class="pill ok">${r.rule.code}</span> ${r.rule.to ? `<code>${esc(r.rule.to)}</code>` : "supprimée"}` : r.probe ? '<span class="pill">sonde de robot</span>' : `<div class="row">${r.suggestion ? form(ctx, "404/redirect", `<input type="hidden" name="from" value="${esc(r.path)}"><input type="hidden" name="to" value="${esc(r.suggestion.path)}"><input type="hidden" name="code" value="301"><button class="btn sm" title="Redirection 301">Rediriger vers ${esc(r.suggestion.path)}</button>`, "inl") : ""}${form(ctx, "404/redirect", `<input type="hidden" name="from" value="${esc(r.path)}"><input type="hidden" name="code" value="410"><button class="btn ghost sm" title="Le contenu n'existe plus">Supprimée (410)</button>`, "inl")}${form(ctx, "404/ignore", `<input type="hidden" name="path" value="${esc(r.path)}"><button class="btn ghost sm">Ignorer</button>`, "inl")}</div>`}</td></tr>`;
+    const table = (rows) => `<table class="tbl wide"><thead><tr><th>Adresse introuvable</th><th>Visites</th><th>Dernière</th><th>Action</th></tr></thead><tbody>${rows.slice(0, 100).map(row).join("")}</tbody></table>`;
+    const periods = [7, 30, 90].map((n) => `<a class="btn ${n === days ? "" : "ghost"} sm" href="/admin/seo/404?d=${n}"${n === days ? ' aria-current="page"' : ""}>${n} jours</a>`).join(" ");
+    return page(ctx, "404", st ? `<div class="card tight"><h2>Erreurs 404</h2><p class="muted">Adresses demandées par vos lecteurs ou par les moteurs de recherche et qui n'existent pas, relevées dans le journal du serveur (sans adresse IP). Une 404 qui revient, c'est du trafic et du référencement perdus : redirigez-la vers la bonne page.</p><p class="row">${periods}<span class="muted">Données au ${esc(String(st.updated || "").slice(0, 10) || "—")}</span></p></div>
+<div class="card"><h2>À traiter (${todo.length})</h2>${todo.length ? table(todo) : '<p class="muted">Aucune adresse cassée à traiter sur cette période.</p>'}</div>
+${done.length ? `<div class="card"><h2>Déjà redirigées (${done.length})</h2>${table(done)}</div>` : ""}
+<div class="card"><h2>Sondes de robots (${probes.length})</h2><p class="muted">Adresses typiques des robots qui cherchent des failles (<code>wp-login.php</code>, <code>.env</code>…). Inutile de les rediriger : le pare-feu s'en charge.</p>${probes.length ? (showProbes ? `${table(probes)}<p><a href="/admin/seo/404?d=${days}">Masquer</a></p>` : `<p><a href="/admin/seo/404?d=${days}&amp;probes=1">Afficher les ${probes.length} sonde(s)</a></p>`) : ""}</div>
+${ign.length ? `<div class="card"><h2>Ignorées (${ign.length})</h2><ul class="stack">${ign.slice(0, 100).map((r) => `<li><code>${esc(r.path)}</code> ${form(ctx, "404/restore", `<input type="hidden" name="path" value="${esc(r.path)}"><button class="btn ghost sm">Remettre dans la liste</button>`, "inl")}</li>`).join("")}</ul></div>` : ""}`
+      : `<div class="card"><h2>Erreurs 404</h2><p>Aucune donnée pour le moment.</p><p class="muted">Le moniteur lit les statistiques agrégées depuis le journal nginx (<code>data/stats.json</code>, produit par <code>scripts/stats.mjs</code>). Elles apparaissent après le premier passage de <code>md-cms-stats.timer</code>, sur un serveur dédié. Sur un hébergement mutualisé ou en essai local, le journal du serveur web n'est pas accessible : ce moniteur n'est alors pas disponible.</p></div>`, x);
   };
 
   // Où mène une adresse ? (test de redirection)
@@ -172,6 +191,7 @@ ${V.field("Présentation ajoutée en tête de llms.txt", `<textarea name="intro"
       if (sub === "") return send(res, 200, dashboard(ctx, x));
       if (sub === "contenus") return send(res, 200, contents(ctx, q.get("q") || "", x));
       if (sub === "redirections") return send(res, 200, redirections(ctx, q, x));
+      if (sub === "404") return send(res, 200, notFound(ctx, q, x));
       if (sub === "redirections/export") { const body = toCsv(allRules(getSite())); res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="redirections.csv"', "cache-control": "no-store", "x-content-type-options": "nosniff", "content-length": Buffer.byteLength(body) }); return res.end(body); }
       if (sub === "reglages") return send(res, 200, settings(ctx, x));
       if (sub === "geo") return send(res, 200, geo(ctx, x));
@@ -197,6 +217,15 @@ ${V.field("Présentation ajoutée en tête de llms.txt", `<textarea name="intro"
         if (loops.some((l) => l.includes(rule.from))) throw new Error(`Cette règle crée une boucle : ${loops.find((l) => l.includes(rule.from)).join(" → ")}`);
         saveRules(next); await audit(s.user.id, "seo_redirect_add", req, `${rule.from} -> ${rule.to || "410"} (${rule.code})`); await rebuild(); return back("redirections", "add");
       }
+      if (sub === "404/redirect") {
+        const rule = checkRule({ from: f.from, to: f.to, code: f.code === "410" ? 410 : 301, note: "Moniteur 404" }, { existing: existingPaths() }), next = [...getRules().filter((r) => !(r.from === rule.from && r.kind === rule.kind)), rule], { loops } = analyseChains(next);
+        if (loops.some((l) => l.includes(rule.from))) throw new Error(`Cette règle crée une boucle : ${loops.find((l) => l.includes(rule.from)).join(" → ")}`);
+        saveRules(next); await audit(s.user.id, "seo_404_redirect", req, `${rule.from} -> ${rule.to || "410"} (${rule.code})`); await rebuild(); return back("404", "nf");
+      }
+      if (sub === "404/ignore" || sub === "404/restore") {
+        const path = oneLine(f.path, 120), cur = getIgnored404();
+        saveIgnored404(sub === "404/ignore" ? [...cur, path] : cur.filter((x) => x !== path)); await audit(s.user.id, sub === "404/ignore" ? "seo_404_ignore" : "seo_404_restore", req, path); return back("404", sub === "404/ignore" ? "nfign" : "nfres");
+      }
       if (sub === "redirections/delete") {
         const from = String(f.from || ""), kind = f.kind === "prefix" ? "prefix" : "exact";
         saveRules(getRules().filter((r) => !(r.from === from && r.kind === kind))); await audit(s.user.id, "seo_redirect_del", req, from); await rebuild(); return back("redirections", "del");
@@ -221,7 +250,7 @@ ${V.field("Présentation ajoutée en tête de llms.txt", `<textarea name="intro"
           : { ...c, titleTemplate: f.titleTemplate, sep: f.sep, homeTitle: f.homeTitle, homeDescription: f.homeDescription, noindex: { ...c.noindex, tags: f.noindex_tags === "1", archives: f.noindex_archives === "1", series: f.noindex_series === "1" }, social: { image: f.socialImage, twitter: f.twitter, profiles: f.profiles }, verify: { google: f.vGoogle, bing: f.vBing, yandex: f.vYandex, pinterest: f.vPinterest }, schema: { faq: f.faq === "1", defaultType: f.defaultType } };
         saveSeo(next); await audit(s.user.id, "seo_settings", req, geoSection ? "geo" : "general"); await rebuild(); return back(geoSection ? "geo" : "reglages", "saved");
       }
-    } catch (e) { return fail(sub.startsWith("redirections") ? "redirections" : sub === "contenus" ? "contenus" : sub === "settings" && f.section === "geo" ? "geo" : sub === "settings" ? "reglages" : "", e); }
+    } catch (e) { return fail(sub.startsWith("404") ? "404" : sub.startsWith("redirections") ? "redirections" : sub === "contenus" ? "contenus" : sub === "settings" && f.section === "geo" ? "geo" : sub === "settings" ? "reglages" : "", e); }
     return redirect(res, "/admin/seo");
   }
   return { handle, panel };

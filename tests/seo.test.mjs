@@ -131,6 +131,22 @@ test("Maillage : suggestions de liens internes (sans les liens existants) et con
   assert.deepEqual(o, ["c"], "une image ne compte pas, un lien vers soi-même non plus ; a est lié depuis c, b depuis a");
 });
 
+test("Moniteur 404 : agrégation sur la fenêtre, sondes de robots à part, règles existantes, page la plus proche (casse, accents, faute, ancienne adresse datée), ignorées", () => {
+  const ex = ["/chiffrement-post-quantique/", "/migrer-vers-ml-kem/", "/bienvenue/"];
+  const st = { days: { "2026-12-20": { nf: { "/ancien/": 3, "/wp-login.php": 9, "/chiffrment-post-quantique/": 2, "/rien-a-voir/": 1 } }, "2026-12-23": { nf: { "/ancien/": 4 } }, "2026-01-01": { nf: { "/vieux/": 50 } } } };
+  const r = S.monitor404(st, { rules: [{ kind: "exact", from: "/ancien/", to: "/bienvenue/", code: 301 }], existing: ex, ignored: ["/rien-a-voir/"], days: 30, now: Date.parse("2026-12-24") });
+  assert.deepEqual(r.map((x) => [x.path, x.hits]), [["/wp-login.php", 9], ["/ancien/", 7], ["/chiffrment-post-quantique/", 2], ["/rien-a-voir/", 1]], "7 = 3 + 4 ; /vieux/ est hors de la fenêtre de 30 jours");
+  const by = (p) => r.find((x) => x.path === p);
+  assert.equal(by("/wp-login.php").probe, true); assert.equal(by("/wp-login.php").suggestion, null); assert.deepEqual(by("/ancien/").rule, { code: 301, to: "/bienvenue/" }); assert.equal(by("/ancien/").suggestion, null, "déjà redirigée : rien à proposer");
+  assert.equal(by("/chiffrment-post-quantique/").suggestion.path, "/chiffrement-post-quantique/"); assert.equal(by("/rien-a-voir/").ignored, true);
+  assert.equal(S.monitor404(st, { days: 365, now: Date.parse("2026-12-24") }).find((x) => x.path === "/vieux/").hits, 50, "fenêtre élargie");
+  assert.equal(S.closestPath("/2021/05/Chiffrement-Post-Quantique/", ex).path, "/chiffrement-post-quantique/", "ancienne adresse datée, casse ignorée");
+  assert.equal(S.closestPath("/bienvenue.html", ex).path, "/bienvenue/"); assert.equal(S.closestPath("/recette-de-tarte/", ex), null, "rien de proche : pas de proposition au hasard"); assert.equal(S.closestPath("/", ex), null);
+  for (const p of ["/wp-login.php", "/.env", "/xmlrpc.php", "/backup.zip", "/cgi-bin/x", "/a/../b", "/phpmyadmin/"]) assert.equal(S.isProbe(p), true, p);
+  for (const p of ["/ancien-article/", "/2021/05/recette/", "/page.html", "/.well-known/security.txt"]) assert.equal(S.isProbe(p), false, p);
+  assert.deepEqual(S.monitor404(null), []); assert.deepEqual(S.monitor404({ days: { x: null, "2026-12-23": { nf: { "/a/": "oups" } } } }, { now: Date.parse("2026-12-24") }).map((x) => x.hits), [0], "données abîmées : aucune exception");
+});
+
 test("Redirections : validation (origine, cible, codes, pages existantes, réservés), normalisation, boucles et chaînes", () => {
   const ok = S.checkRule({ from: "/2021/05/vieux", to: "/nouveau/", code: "301" }); assert.deepEqual([ok.from, ok.to, ok.code, ok.kind], ["/2021/05/vieux/", "/nouveau/", 301, "exact"]);
   assert.equal(S.checkRule({ from: "/feed.php", to: "/feed.xml" }).from, "/feed.php", "un fichier garde son adresse sans « / » final");
@@ -315,6 +331,24 @@ test("Administration : plugin actif par défaut, éditeur avec panneau SEO, anal
   // Anciennes règles reprises dans le plugin
   writeFileSync(join(copy, "config", "redirects.json"), JSON.stringify({ "/2018/wp/": "/mon-guide/" })); assert.match(await (await admin("/admin/seo/redirections")).text(), /Reprendre ces 1 règle/);
   r = await admin("/admin/seo/redirections/adopt", form({})); assert.equal(r.status, 303); assert.match(readFileSync(join(copy, "config", "seo-redirects.json"), "utf8"), /2018\/wp/); assert.doesNotMatch(readFileSync(join(copy, "config", "redirects.json"), "utf8"), /2018/);
+  // Moniteur 404 : sans statistiques, message d'explication ; avec elles, adresses à traiter, proposition, redirection en un clic, ignorées, sondes, échappement
+  assert.match(await (await admin("/admin/seo/404")).text(), /Aucune donnée pour le moment/); assert.doesNotMatch(await (await admin("/admin/seo")).text(), /404 à traiter/);
+  const day = new Date().toISOString().slice(0, 10);
+  writeFileSync(join(copy, "data", "stats.json"), JSON.stringify({ updated: `${day}T01:00:00Z`, days: { [day]: { nf: { "/mon-guid/": 5, "/vieux-truc/": 2, "/wp-login.php": 40, '/<img src=x onerror=alert(1)>/': 3, "/déjà/": 1 } } } }));
+  let nf = await (await admin("/admin/seo/404")).text();
+  assert.match(nf, /À traiter \(\d+\)/); assert.match(nf, /<code>\/mon-guid\/<\/code>/); assert.match(nf, /Rediriger vers \/mon-guide\//); assert.match(nf, /1 sonde\(s\)/); assert.doesNotMatch(nf, /<img src=x/, "chemin hostile échappé"); assert.match(nf, /&lt;img src=x/);
+  assert.doesNotMatch(nf, /<code>\/wp-login\.php<\/code>/, "sondes masquées par défaut"); assert.match(await (await admin(`/admin/seo/404?probes=1`)).text(), /<code>\/wp-login\.php<\/code>/);
+  assert.match(await (await admin("/admin/seo")).text(), /404 à traiter/);
+  r = await admin("/admin/seo/404/redirect", form({ from: "/mon-guid/", to: "/mon-guide/", code: "301" })); assert.equal(r.status, 303); assert.match(r.headers.get("location"), /\/admin\/seo\/404\?m=nf/);
+  assert.ok(JSON.parse(readFileSync(join(copy, "config", "seo-redirects.json"), "utf8")).list.some((x) => x.from === "/mon-guid/" && x.to === "/mon-guide/" && x.code === 301 && x.note === "Moniteur 404"));
+  nf = await (await admin("/admin/seo/404")).text(); assert.match(nf, /Déjà redirigées \(1\)/); assert.doesNotMatch(nf, /Rediriger vers \/mon-guide\//);
+  r = await admin("/admin/seo/404/redirect", form({ from: "/vieux-truc/", code: "410" })); assert.equal(r.status, 303); assert.ok(JSON.parse(readFileSync(join(copy, "config", "seo-redirects.json"), "utf8")).list.some((x) => x.from === "/vieux-truc/" && x.code === 410));
+  r = await admin("/admin/seo/404/redirect", form({ from: "/mon-guide/", to: "/autre/", code: "301" })); assert.match(r.headers.get("location"), /e=/, "une page existante n'est jamais redirigée");
+  r = await admin("/admin/seo/404/redirect", form({ from: '/<img src=x onerror=alert(1)>/', to: "/mon-guide/", code: "301" })); assert.match(r.headers.get("location"), /e=/, "adresse invalide refusée");
+  r = await admin("/admin/seo/404/ignore", form({ path: "/déjà/" })); assert.equal(r.status, 303); nf = await (await admin("/admin/seo/404")).text(); assert.match(nf, /Ignorées \(1\)/);
+  r = await admin("/admin/seo/404/restore", form({ path: "/déjà/" })); nf = await (await admin("/admin/seo/404")).text(); assert.doesNotMatch(nf, /Ignorées \(/);
+  assert.equal((await admin("/admin/seo/404/redirect", { method: "POST", body: "_csrf=faux&from=/sans-jeton/&to=/mon-guide/", headers: { "content-type": "application/x-www-form-urlencoded", "x-csrf": "faux" } })).status, 403);
+  assert.ok(!JSON.parse(readFileSync(join(copy, "config", "seo-redirects.json"), "utf8")).list.some((x) => x.from === "/sans-jeton/"), "sans jeton CSRF : aucune règle créée");
   // Export / import du site : réglages et redirections suivent, revalidés (une règle piégée est écartée)
   const zipBuf = Buffer.from(await (await admin("/admin/transfer/export")).arrayBuffer()); const { readZip } = await import("../server/zip.mjs");
   const names = readZip(zipBuf).map((e) => e.name); assert.ok(names.includes("config/seo-redirects.json"), names.join(","));
