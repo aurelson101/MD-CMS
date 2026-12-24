@@ -34,7 +34,7 @@ const THEME_ZIP = writeZip(Object.entries({
 const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".ico": "image/x-icon", ".xml": "application/xml", ".woff2": "font/woff2" };
 const within = (promise, ms, what) => { let t; return Promise.race([promise, new Promise((_, no) => { t = setTimeout(() => no(new Error(`délai dépassé (${ms} ms) : ${what}`)), ms); })]).finally(() => clearTimeout(t)); };
 let pubOrigin = "", publicSite = "", pub = null;                                                           // origine du mini serveur du site public (test d'accessibilité)
-const EXPECTED_404 = new Set(["/admin/migration", "/favicon.svg", "/favicon.ico"]);   // plugin désactivé : fermé volontairement ; les favicons sont servis par nginx (dist), pas par le serveur d'administration
+const EXPECTED_404 = new Set(["/admin/migration", "/favicon.svg", "/favicon.ico", "/admin/ext/bonjour", "/admin/transfer/import"]);   // + parcours du plugin Bonjour : page fermée une fois désactivé (404) et import d'un doublon refusé (400), tous deux voulus   // plugin désactivé : fermé volontairement ; les favicons sont servis par nginx (dist), pas par le serveur d'administration
 
 // Export WordPress minimal (2 articles dont un brouillon, 1 page, un menu) pour le parcours de migration par l'interface
 const cd = (x) => `<![CDATA[${x}]]>`;
@@ -478,6 +478,40 @@ describe("Navigateur : administration", { skip }, () => {
       if (over.length || await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) bad.push(`${h} : ${over.join(", ") || "scrollWidth"}`);
     }
     await page.close(); assert.deepEqual(bad, [], "pages qui débordent à 390 px");
+  });
+
+  T("plugin tiers d'exemple « Bonjour » par l'interface : détecté inactif, activation confirmée, menu, page, réglages, import d'archive (refus puis succès), désactivation, suppression", async () => {
+    const SHOTS = process.env.MDCMS_SHOTS || "";                                                // dossier de captures d'écran facultatif (relecture visuelle)
+    const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true }); };
+    cpSync(join(ROOT, "docs", "exemples", "plugin-bonjour"), join(copy, "plugins", "bonjour"), { recursive: true });   // « déposé » dans plugins/, sans redémarrage
+    const { page } = await open("/admin/extensions"), card = (n) => page.locator(".plugin", { hasText: n });
+    assert.ok(await page.locator("#plugin-form").isVisible(), "formulaire d'import présent"); await shot(page, "1-extensions-detecte");
+    const c = card("Bonjour").first(); assert.match(await c.locator(".pill").first().innerText(), /Inactif/); assert.match(await c.innerText(), /dossier plugins\//); assert.match(await c.innerText(), /Lire la liste de vos contenus publiés/, "permissions affichées");
+    assert.equal(await page.locator('#side a[href="/admin/ext/bonjour"]').count(), 0, "pas de menu tant qu'inactif");
+    const confirm = await c.locator("form[data-confirm]").first().getAttribute("data-confirm"); assert.match(confirm, /code tiers/); assert.match(confirm, /isolé/); assert.match(confirm, /figés|modification/, "la confirmation rappelle les droits et l'empreinte");
+    await c.getByRole("button", { name: "Activer" }).click(); await page.waitForURL(/\/admin\/extensions/);
+    assert.match(await card("Bonjour").first().locator(".pill").first().innerText(), /Actif/); assert.equal(await page.locator('#side a[href="/admin/ext/bonjour"]').count(), 1, "entrée de menu ajoutée"); await shot(page, "2-extensions-actif");
+    await page.locator("#side summary", { hasText: "Outils" }).click(); assert.ok(await page.locator('#side a[href="/admin/ext/bonjour"]').isVisible(), "visible dans Outils");
+    await page.locator('#side a[href="/admin/ext/bonjour"]').click(); await page.waitForURL(/\/admin\/ext\/bonjour/);
+    assert.equal(await page.locator("h1").innerText(), "Bonjour"); assert.match(await page.locator("main").innerText(), /Bonjour !/); assert.match(await page.locator("main").innerText(), /Vos derniers articles/);
+    assert.ok(await page.locator("main a", { hasText: "Article piège" }).count(), "la liste des articles publiés est affichée"); assert.match(await page.locator(".crumb").innerText(), /Outils.*Bonjour/s, "fil d'Ariane"); await shot(page, "3-page-bonjour");
+    await page.fill('input[name="message"]', "Salut depuis le navigateur"); await page.fill('input[name="limite"]', "1"); await page.getByRole("button", { name: "Enregistrer" }).click(); await page.waitForURL(/saved=1/);
+    assert.match(await page.locator("main").innerText(), /Réglages enregistrés/); assert.match(await page.locator("main").innerText(), /Salut depuis le navigateur/); assert.equal(await page.locator("main .prose li").count(), 1, "le réglage « limite » est appliqué"); await shot(page, "4-reglages");
+    // import par archive : un identifiant déjà présent est refusé avec la raison, un nouveau est installé inactif
+    await page.goto(site + "/admin/extensions");
+    const zip = (id, name) => writeZip([{ name: "plugin.json", data: Buffer.from(JSON.stringify({ id, name, version: "1.0.0", description: "Archive de test.", permissions: [] })) }, { name: "index.mjs", data: Buffer.from("export const handle = () => null;") }]);
+    await page.setInputFiles("#plugin-file", { name: "bonjour.zip", mimeType: "application/zip", buffer: zip("bonjour", "Doublon") }); await page.click("#plugin-go");
+    await page.waitForSelector("#plugin-out .flash.err"); assert.match(await page.locator("#plugin-out").innerText(), /existe déjà/); await shot(page, "5-import-refuse");
+    await page.setInputFiles("#plugin-file", { name: "zippe.zip", mimeType: "application/zip", buffer: zip("zippe", "Plugin zippé") }); await page.click("#plugin-go");
+    await page.waitForSelector("#plugin-out .flash.ok"); assert.match(await page.locator("#plugin-out").innerText(), /installé \(inactif\)/);
+    await page.waitForFunction(() => /Plugin zippé/.test(document.body.innerText), null, { timeout: 8000 });
+    assert.match(await card("Plugin zippé").first().locator(".pill").first().innerText(), /Inactif/); assert.match(await card("Plugin zippé").first().innerText(), /importé/); await shot(page, "6-import-reussi");
+    await card("Plugin zippé").first().getByRole("button", { name: "Supprimer" }).click(); await page.waitForURL(/\/admin\/extensions/); assert.equal(await card("Plugin zippé").count(), 0, "supprimé depuis l'interface");
+    // le plugin déposé dans plugins/ se désactive depuis l'interface mais ne se supprime pas (dossier à retirer à la main)
+    await card("Bonjour").first().getByRole("button", { name: "Désactiver" }).click(); await page.waitForURL(/\/admin\/extensions/);
+    assert.match(await card("Bonjour").first().locator(".pill").first().innerText(), /Inactif/); assert.equal(await page.locator('#side a[href="/admin/ext/bonjour"]').count(), 0, "menu retiré");
+    assert.equal(await card("Bonjour").first().getByRole("button", { name: "Supprimer" }).count(), 0, "pas de bouton Supprimer pour un dossier de plugins/");
+    const gone = await open("/admin/ext/bonjour"); assert.equal(gone.status, 404, "page fermée une fois désactivé"); await gone.page.close(); await page.close();
   });
 
   T("aucune erreur JavaScript, violation de CSP ni ressource introuvable pendant tous ces parcours", () => {
