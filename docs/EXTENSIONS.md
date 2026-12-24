@@ -33,8 +33,8 @@ Un plugin, c'est du code. Exécuté dans le processus du blog, il pourrait lire 
 | **Inactif au dépôt** | Détecté, listé avec ses permissions, jamais exécuté avant activation. L'activation demande confirmation et rappelle les droits. |
 | **Empreinte figée** | À l'activation, l'empreinte SHA-256 de tous les fichiers est enregistrée. Si un fichier change ensuite (mise à jour, altération), le plugin est **suspendu** : retiré du menu, page fermée, jusqu'à une nouvelle activation après relecture. L'empreinte est recalculée à chaque exécution. |
 | **Processus séparé** | Chaque appel lance un processus Node distinct, sous le modèle de permissions de Node (`--permission`) : lecture limitée au dossier du plugin, **aucune écriture**, **aucun sous-processus**, aucun thread, aucun module natif ; environnement vide (ni `APP_KEY`, ni mots de passe), 96 Mo de mémoire, 5 secondes maximum. |
-| **Permissions déclarées** | Un plugin ne reçoit que les données de ses permissions : `admin-page` (afficher une page), `read-content` (titre, adresse, date, étiquettes et description de vos contenus **publiés**, jamais le texte ni les brouillons), `events` (prévenu à chaque publication). |
-| **Pas de HTML tiers** | La page d'un plugin est du **Markdown** rendu et assaini par MD-CMS (aucun script, aucune balise brute, aucune adresse `javascript:`). Un plugin ne peut pas modifier le site publié. |
+| **Permissions déclarées** | Un plugin ne reçoit que les données de ses permissions : `admin-page` (afficher une page), `read-content` (titre, adresse, date, étiquettes et description de vos contenus **publiés**, jamais le texte ni les brouillons), `events` (prévenu à chaque publication), et quatre droits pour **modifier le site** (`site-head`, `site-blocks`, `site-pages`, `site-style`, voir plus bas). |
+| **Pas de HTML tiers** | La page d'un plugin, comme tout texte qu'il publie sur le site, est du **Markdown** rendu et assaini par MD-CMS (aucun script, aucune balise brute, aucune adresse `javascript:`). Même avec les droits de modifier le site, un plugin ne peut ni injecter de script, ni charger de ressource externe, ni remplacer une page existante : voir « Modifier le site ».
 | **Archives contrôlées** | Seuls `.mjs`, `.json`, `.md` et `.txt` ; ni lien symbolique, ni fichier caché, ni `..` ; 100 fichiers et 1,5 Mo au plus ; un identifiant déjà pris par un plugin livré est refusé. |
 | **Administrateur seulement** | Éditeurs et modérateurs n'ont accès ni à la page d'un plugin, ni à son activation, ni à l'import. Les actions sont protégées par le jeton CSRF et journalisées (`plugin_ext_on`, `plugin_ext_off`, `plugin_ext_import`, `plugin_ext_delete`). |
 
@@ -60,6 +60,25 @@ plugins/mon-plugin/
 - `id` : 2 à 21 caractères (`a-z`, `0-9`, `-`), commençant par une lettre. `menu.group` : `contenu`, `outils`, `reglages`, `securite` ou `suivi`. `settings[].type` : `text`, `bool` ou `number` ; les valeurs sont saisies dans la page du plugin et reçues dans `ctx.settings`.
 - `handle("admin.page", { query, posts? }, ctx)` renvoie `{ title, markdown }`. `handle("content.published", { kind, slug, title, url, date }, ctx)` est appelé après chaque publication (la valeur renvoyée est ignorée).
 - Un exemple complet, testé avec le reste du dépôt : [`docs/exemples/plugin-bonjour`](exemples/plugin-bonjour).
+
+### Modifier le site (permissions `site-*`)
+
+Un plugin ne touche jamais aux fichiers du site : à **chaque génération**, MD-CMS l'appelle (événement `site.build`, dans le même bac à sable) et il **renvoie des contributions déclaratives**, que MD-CMS valide puis applique. Quatre droits distincts, pour ne donner que le nécessaire ; l'administrateur les voit tous à l'activation :
+
+| Permission | Clé renvoyée | Ce qui est possible | Ce qui est refusé |
+| --- | --- | --- | --- |
+| `site-head` | `head` | `meta` (noms : `theme-color`, `keywords`, `application-name`, `fediverse:creator`, `*-site-verification`…), `link` (`rel` = `me`, `author`, ou `alternate` vers un flux RSS/Atom/JSON), `jsonld` (données structurées, `<` échappé) ; 20 balises, 5 JSON-LD de 20 Ko au plus | tout `script`, `style`, `stylesheet`, `canonical`, `preconnect`, `http-equiv`, `robots`, `description`, `og:*`, adresse `javascript:` ou `//…`, attribut libre |
+| `site-blocks` | `blocks` | Texte Markdown à `footer`, `post-end` (fin d'article) ou `sidebar`, 5 blocs de 20 Ko au plus, dans un conteneur `data-plugin="<id>"` | HTML brut ; **images externes retirées** (pixel espion) ; liens externes forcés en `nofollow ugc noopener` |
+| `site-pages` | `pages` | De nouvelles pages `/slug/` (Markdown, `noindex` possible), 10 au plus | une adresse qui est déjà un article, une page, une adresse réservée (`admin`, `api`, `media`, `tags`…) ou un préfixe de langue (`en`) ; la même adresse prise par un autre plugin |
+| `site-style` | `css` | Une feuille de style de 50 Ko au plus, liée à toutes les pages avec `?v=` | `@import`, `url()` ou `image-set()` externes, `expression()`, `behavior`, `javascript:` (même contrôle que les thèmes) |
+
+Précisions de sécurité :
+
+- **L'adresse reste au plus ancien** : si deux plugins demandent la même adresse de page, celui qui a été **activé en premier** la garde. Le contenu de l'administrateur passe toujours avant. Les refus sont affichés dans la carte du plugin.
+- **Un plugin qui plante ou qui boucle ne bloque jamais la publication** : le site est généré sans ses contributions (3 secondes maximum par plugin, 8 plugins au plus) et l'erreur est affichée dans la carte.
+- **Le site reflète les approbations, pas les fichiers** : un plugin dont un fichier ou le manifeste a changé est suspendu ; ses contributions quittent le site à la génération suivante. Un plugin n'est appelé que pour les droits `site-*` approuvés, et chaque clé renvoyée sans le droit correspondant est ignorée et signalée.
+- **Étendue** : `site-head` et `site-style` agissent sur **toutes** les pages ; une feuille de style peut en particulier masquer ou déplacer du contenu. `site-pages` publie dans Google. Donnez-les à du code relu.
+- Exemple complet : [`docs/exemples/plugin-vitrine`](exemples/plugin-vitrine) (un en-tête, une mention de pied de page, un mot de fin d'article, une page « Plan du site » et une feuille de style, testés avec le reste du dépôt).
 
 Suppression : un plugin importé se supprime depuis l'interface (une fois désactivé) ; un dossier déposé dans `plugins/` se supprime à la main, comme sur WordPress.
 

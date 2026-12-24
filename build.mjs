@@ -13,6 +13,7 @@ import { esc, slugify, safeUrl, markdown } from "./lib/markdown.mjs";
 import { listItems, readTranslation, scanTranslations, todayParis, RESERVED } from "./lib/content.mjs";
 import { getLangConfig, langInfo, intlLocale, localize } from "./lib/i18n.mjs";
 import { affiliatePlan, placeInBody } from "./affiliate/render.mjs";
+import { collectSite, saveReport } from "./lib/extplugins.mjs";
 import { getWaf } from "./waf/config.mjs";
 import { robotsBlocked } from "./waf/bots.mjs";
 import { htaccess, hostingOf, edgeConfig } from "./edge/htaccess.mjs";
@@ -50,6 +51,13 @@ const FEAT = { start: SITE.features?.start?.enabled === true, suggest: SITE.feat
 
 const posts = listItems("post");
 const pages = listItems("page");
+// Plugins tiers avec une permission « site-* » : contributions déclaratives (balises d'en-tête, blocs de texte, pages, feuille de style), déjà validées par lib/extplugins.mjs.
+// Un plugin en échec n'empêche jamais de publier (son erreur est signalée dans l'administration).
+const PLG = await collectSite({ site: { title: SITE.title, url: SITE.url, lang: SITE.lang, description: SITE.description }, posts: posts.map((p) => ({ slug: p.slug, title: p.title, url: `${SITE.url}/${p.slug}/`, date: p.date, tags: p.tags, description: p.description })) });
+const PLG_CSS = PLG.css.map((c) => ({ ...c, v: createHash("md5").update(c.css).digest("hex").slice(0, 8) }));
+const PLUGIN_HEAD = [...PLG.head.map((h) => h.html), ...PLG_CSS.map((c) => `<link rel="stylesheet" href="/plugins/${c.id}.css?v=${c.v}">`)].map((x) => `${x}\n`).join("");
+// Blocs de texte d'un emplacement : chacun dans un conteneur qui nomme le plugin (transparence), le HTML ayant déjà été rendu et assaini
+const plugBlocks = (place, wrap = (id, title, html) => `<aside class="plugin-block" data-plugin="${id}">${title ? `<h2>${esc(title)}</h2>` : ""}${html}</aside>`) => PLG.blocks.filter((b) => b.place === place).map((b) => wrap(b.id, b.title, b.html)).join("\n");
 // Plugin « SEO & GEO » (actif par défaut) : titres et méta descriptions personnalisés, robots, canonique, données structurées, redirections, llms.txt, politique des robots d'IA.
 // Désactivé, le site garde l'essentiel (titre, description, canonical, Open Graph) mais sans balisage structuré ni fichiers pour les IA.
 const SEOON = pluginOn("seo"), SX = getSeo();
@@ -297,7 +305,7 @@ const renderWidget = (w) => {
   }
 };
 const sideHtml = (side) => WCFG.widgets.filter((w) => w.side === side).map(renderWidget).filter(Boolean).join("\n");
-const SIDE = { left: sideHtml("left"), right: sideHtml("right") + AFF.sidebar() };
+const SIDE = { left: sideHtml("left"), right: sideHtml("right") + AFF.sidebar() + plugBlocks("sidebar", (id, title, html) => `<section class="widget plugin-block" data-plugin="${id}">${title ? `<h2>${esc(title)}</h2>` : ""}${html}</section>`) };
 const sidebarLeft = () => (SIDE.left ? `<aside class="side-left">\n${SIDE.left}\n</aside>` : "");
 const sidebarRight = () => (SIDE.right ? `<aside class="side-right">\n${SIDE.right}\n</aside>` : "");
 
@@ -327,7 +335,7 @@ const announceBar = () => {
   const text = esc(a.text), url = a.url && /^(https?:\/\/[^\s"'<>]+|\/[^\s"'<>]*)$/.test(a.url) ? esc(a.url) : "";
   return `<div class="announce" role="note"><div class="wrap">${url ? `<a href="${url}">${text}</a>` : text}</div></div>\n`;
 };
-const footerHtml = () => `<span>© ${new Date().getFullYear()} ${esc(SITE.title)}${pages.some((x) => x.slug === "confidentialite") ? ' · <a href="/confidentialite/">Confidentialité</a>' : ""}${pages.some((x) => x.slug === "mentions-legales") ? ' · <a href="/mentions-legales/">Mentions légales</a>' : ""}${AFF.on && AFF.cfg.shop.enabled ? ' · <a href="/boutique/">Boutique</a>' : ""}${AFF.on && AFF.cfg.placements.hardwarePage ? ' · <a href="/materiel-recommande/">Matériel recommandé</a>' : ""}${AFF.on && AFF.cfg.legal.enabled && AFF.cfg.legal.footerLink ? ' · <a href="/programme-affiliation-amazon/">Programme Amazon</a>' : ""}</span><span><a href="/feed.xml">RSS</a> · <a href="/sitemap.xml">Plan du site</a> · <a href="/.well-known/security.txt">security.txt</a></span>${LANG_NAV}`;
+const footerHtml = () => `<span>© ${new Date().getFullYear()} ${esc(SITE.title)}${pages.some((x) => x.slug === "confidentialite") ? ' · <a href="/confidentialite/">Confidentialité</a>' : ""}${pages.some((x) => x.slug === "mentions-legales") ? ' · <a href="/mentions-legales/">Mentions légales</a>' : ""}${AFF.on && AFF.cfg.shop.enabled ? ' · <a href="/boutique/">Boutique</a>' : ""}${AFF.on && AFF.cfg.placements.hardwarePage ? ' · <a href="/materiel-recommande/">Matériel recommandé</a>' : ""}${AFF.on && AFF.cfg.legal.enabled && AFF.cfg.legal.footerLink ? ' · <a href="/programme-affiliation-amazon/">Programme Amazon</a>' : ""}</span><span><a href="/feed.xml">RSS</a> · <a href="/sitemap.xml">Plan du site</a> · <a href="/.well-known/security.txt">security.txt</a></span>${LANG_NAV}${plugBlocks("footer")}`;
 // Corps de la page (entre <body> et les scripts) : le gabarit du thème, rempli avec des emplacements produits ici, jamais par le thème
 const shell = (body, path, title) => {
   const left = sidebarLeft(), right = sidebarRight();
@@ -357,7 +365,7 @@ ${head}
 <link rel="stylesheet" href="/style.css?v=${cssVersion}">
 ${(body + SIDE.left + SIDE.right).includes('class="aff') ? `<link rel="stylesheet" href="/aff.css?v=${hashOf("aff.css")}">\n` : ""}
 ${themeCss ? `<link rel="stylesheet" href="/theme.css?v=${themeCss.v}">\n` : ""}${THEME.css ? `<link rel="stylesheet" href="${THEME_URL}style.css?v=${THEME.cssHash}">\n` : ""}${ADS ? `<meta name="adsense-client" content="${esc(ADS.client)}"><meta name="google-adsense-account" content="${esc(ADS.client)}">\n` : ""}
-</head>
+${PLUGIN_HEAD}</head>
 <body>
 ${shell(body, path, title)}
 ${["/top.js", FEAT.suggest && "/suggest.js", FEAT.helpful && body.includes('class="helpful"') && "/helpful.js", body.includes('class="code"') && "/code.js", body.includes('<article class="post"') && "/reader.js", body.includes('class="cform') && "/cpreview.js", body.includes('class="gallery"') && "/lightbox.js", RC && (body.includes('class="cform') || body.includes('data-rc=') || sidebarLeft().includes('data-rc=') || sidebarRight().includes('data-rc=')) && "/captcha.js", ADS && "/ads.js", (body + SIDE.left + SIDE.right).includes('data-aff="') && "/aff.js"].filter(Boolean).map((u) => `<script src="${jsUrl(u)}" defer></script>\n`).join("")}</body>
@@ -451,6 +459,7 @@ if (!PREVIEW) {
   rmSync(join(ROOT, ".og-tmp"), { recursive: true, force: true });
 }
 if (existsSync(join(ROOT, "static"))) cpSync(join(ROOT, "static"), OUT, { recursive: true });
+if (PLG_CSS.length) { mkdirSync(join(OUT, "plugins"), { recursive: true }); for (const c of PLG_CSS) writeFileSync(join(OUT, "plugins", `${c.id}.css`), c.css); }   // feuilles de style des plugins tiers (permission site-style), liées avec ?v=
 if (!PREVIEW && existsSync(join(ROOT, "media"))) cpSync(join(ROOT, "media"), join(OUT, "media"), { recursive: true });
 if (themeCss) writeFileSync(join(OUT, "theme.css"), themeCss.css);
 copyThemeAssets(THEME, OUT);
@@ -569,7 +578,7 @@ function postPage(p, { path, preview = false, prev, next }) {
 ${meta(p)}${updatesBox(p)}${staleNote(p)}
 ${preview ? "" : shareBar(p)}${hasMedia(p.image) ? `<figure class="hero${fpClass(p)}">${coverHtml(p.image, null, "(max-width: 1100px) 100vw, 800px", p.title).replace('loading="lazy"', 'loading="eager" fetchpriority="high"')}</figure>` : ""}
 ${seriesBox(p)}${toc(p.html)}${preview ? anchored(p.html) : affBody(p, anchored(p.html))}
-<div class="tags">${tagLinks(p)}</div>${preview ? "" : reactionsBox(p)}${preview || !FEAT.helpful ? "" : helpfulBox(p)}</article>${preview ? reviewForm(path) : ""}
+<div class="tags">${tagLinks(p)}</div>${preview ? "" : reactionsBox(p)}${preview || !FEAT.helpful ? "" : helpfulBox(p)}${preview ? "" : plugBlocks("post-end")}</article>${preview ? reviewForm(path) : ""}
 ${preview ? "" : `${nextUpBox(p)}${relatedBox(p)}${newsletterEnd()}<nav class="pager" aria-label="Articles">${prev ? `<a href="/${prev.slug}/">← ${esc(prev.title)}</a>` : "<span></span>"}${next ? `<a href="/${next.slug}/">${esc(next.title)} →</a>` : ""}</nav>
 ${ADS?.slot ? `<aside class="adslot" aria-label="Publicité"><ins class="adsbygoogle" data-ad-client="${esc(ADS.client)}" data-ad-slot="${esc(ADS.slot)}" data-ad-format="auto" data-full-width-responsive="true"></ins></aside>` : ""}
 ${commentsHtml(p)}`}`,
@@ -687,6 +696,20 @@ if (ALBUMS.length) {
   }
 }
 
+// Pages publiées par des plugins tiers (permission site-pages) : jamais à l'adresse d'un contenu, d'une page réservée ou d'un préfixe de langue ; la première arrivée garde l'adresse
+{
+  const taken = new Set([...posts, ...pages].map((x) => x.slug)), reserved = new Set(["admin", "api", "media", "assets", "themes", "plugins", "relecture", "og", "tags", "archives", "series", "recherche", "albums", "feed", "sitemap", "robots", "llms", "commencer", "glossaire", "boutique", "materiel-recommande", "programme-affiliation-amazon", "404", "static"]);
+  for (const g of PLG.pages) {
+    if (taken.has(g.slug) || reserved.has(g.slug) || /^[a-z]{2,3}$/.test(g.slug) || existsSync(join(OUT, g.slug))) {
+      console.warn(`[plugin ${g.id}] page « ${g.slug} » ignorée : adresse déjà utilisée ou réservée.`);
+      const r = PLG.report[g.id]; if (r) { r.pages = r.pages.filter((x) => x !== g.slug); (r.ignored ||= []).push(`page « ${g.slug} » : adresse déjà utilisée ou réservée`); }   // visible dans l'administration
+      continue;
+    }
+    taken.add(g.slug);
+    simple(g.slug, g.title, g.description || SITE.description, `<div class="plugin-block" data-plugin="${g.id}">${g.html}</div>`, g.noindex);
+  }
+}
+saveReport(PLG.report);   // compte rendu final (pages réellement publiées, refus d'adresse) lu par l'administration
 // Page 404 : recherche et articles à lire (servie par nginx via error_page)
 writeFileSync(join(OUT, "404.html"), page({
   title: `Page introuvable — ${SITE.title}`, description: "Cette page n'existe pas.", path: "/404/", head: '<meta name="robots" content="noindex,nofollow">',

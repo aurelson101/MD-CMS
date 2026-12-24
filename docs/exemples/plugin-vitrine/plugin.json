@@ -1,0 +1,13 @@
+{
+  "id": "vitrine",
+  "name": "Vitrine",
+  "version": "1.0.0",
+  "author": "Votre nom",
+  "description": "Exemple : modifie le site publié (balise d'en-tête, mention en pied de page, mot de fin d'article, page « Plan du site », petite feuille de style).",
+  "license": "AGPL-3.0",
+  "permissions": ["site-head", "site-blocks", "site-pages", "site-style", "read-content"],
+  "settings": [
+    { "key": "couleur", "type": "text", "label": "Couleur de la barre du navigateur (theme-color)", "default": "#0b64a8" },
+    { "key": "mention", "type": "text", "label": "Mention du pied de page (Markdown)", "default": "Site publié avec [MD-CMS](https://github.com/aurelson101/MD-CMS)." }
+  ]
+}

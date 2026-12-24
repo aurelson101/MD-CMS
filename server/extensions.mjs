@@ -55,13 +55,22 @@ export function createExtensions(D) {
 
   // Plugins tiers (dossier plugins/ ou archive importée) : voir lib/extplugins.mjs
   const permList = (perms) => (perms.length ? `<ul>${perms.map((k) => `<li>${esc(XP.PERMISSIONS[k] || k)}</li>`).join("")}</ul>` : "<p class=\"muted\">Aucune permission : ce plugin ne reçoit aucune donnée du blog.</p>");
+  // Ce que le plugin a réellement publié sur le site à la dernière génération (écrit par build.mjs) : transparence sur l'effet des permissions « site-* »
+  const siteReport = (p) => {
+    if (!p.permissions.some((x) => XP.SITE_PERMS.includes(x))) return "";
+    const r = XP.buildReport()[p.id]; if (!r) return '<p class="muted">Site : pas encore de génération depuis l\'activation (publiez ou cliquez sur « Republier »).</p>';
+    if (r.error) return `<p class="flash err" role="alert">Dernière génération du site : le plugin a échoué (${esc(r.error)}). Le site a été publié sans ses contributions.</p>`;
+    const parts = [r.head ? `${r.head} balise(s) d'en-tête` : "", r.blocks ? `${r.blocks} bloc(s) de texte` : "", r.pages?.length ? `page(s) ${r.pages.map((g) => `<code>/${esc(g)}/</code>`).join(", ")}` : "", r.css ? "une feuille de style" : ""].filter(Boolean);
+    return `<p class="muted">Site, dernière génération (${esc(new Date(r.at).toLocaleString("fr-FR"))}) : ${parts.length ? parts.join(", ") : "aucune contribution"}.</p>${r.ignored?.length ? `<p class="flash" role="status">Ignoré par MD-CMS : ${r.ignored.map(esc).join(" ; ")}</p>` : ""}`;
+  };
+  const touchesSite = (p) => Boolean(p && !p.broken && p.permissions.some((x) => XP.SITE_PERMS.includes(x)));
   const thirdParty = (ctx) => {
     const iso = XP.isolation(), items = XP.list(), lr = (id) => XP.lastRun.get(id);
     const card = (p) => p.broken
       ? `<li class="plugin"><div class="plug-head"><strong>${esc(p.name)}</strong> <span class="pill bad">Invalide</span> <span class="muted">${p.uploaded ? "importé" : "dossier plugins/"}</span></div><p class="flash err">${esc(p.broken)}</p><p class="row">${p.uploaded ? post(ctx, "/admin/extensions/plugin-delete", { id: p.id }, "Supprimer", "btn bad sm", `Supprimer le dossier ${p.name} ?`) : `<span class="muted">Corrigez ou supprimez le dossier <code>plugins/${esc(p.id)}</code> à la main.</span>`}</p></li>`
       : `<li class="plugin${p.active ? " on" : ""}"><div class="plug-head"><strong>${esc(p.name)}</strong> <span class="muted">v${esc(p.version)}${p.author ? ` · ${esc(p.author)}` : ""}</span> <span class="pill ${p.active ? "ok" : p.suspended ? "bad" : "warn"}">${p.active ? "Actif" : p.suspended ? "Suspendu" : "Inactif"}</span> <span class="muted">${p.uploaded ? "importé" : "dossier plugins/"}</span></div>
 ${p.suspended ? '<p class="flash err" role="alert">Les fichiers ont changé depuis l\'activation : le plugin est suspendu. Relisez-les, puis réactivez-le.</p>' : ""}<p>${esc(p.description)}</p><details${p.active ? "" : " open"}><summary>Permissions demandées</summary>${permList(p.permissions)}</details>
-${p.active && lr(p.id) && !lr(p.id).ok ? `<p class="flash err">Dernier appel en échec : ${esc(lr(p.id).error)}</p>` : ""}<p class="row">${p.active ? post(ctx, "/admin/extensions/plugin-deactivate", { id: p.id }, "Désactiver", "btn ghost sm") : post(ctx, "/admin/extensions/plugin-activate", { id: p.id }, p.suspended ? "Réactiver" : "Activer", "btn sm", `Activer « ${p.name} » ? Ce plugin est du code tiers. Il s'exécutera isolé, avec seulement ces droits : ${p.permissions.map((k) => XP.PERMISSIONS[k]).join(" ; ") || "aucun"}. Ses fichiers (${p.files}) sont figés : toute modification le suspendra.`)}${p.active && p.permissions.includes("admin-page") ? `<a class="btn ghost sm" href="/admin/ext/${esc(p.id)}">Ouvrir</a>` : ""}${!p.active && p.uploaded ? post(ctx, "/admin/extensions/plugin-delete", { id: p.id }, "Supprimer", "btn bad sm", `Supprimer le plugin ${p.name} ?`) : ""}</p></li>`;
+${p.active && lr(p.id) && !lr(p.id).ok ? `<p class="flash err">Dernier appel en échec : ${esc(lr(p.id).error)}</p>` : ""}${p.active ? siteReport(p) : ""}<p class="row">${p.active ? post(ctx, "/admin/extensions/plugin-deactivate", { id: p.id }, "Désactiver", "btn ghost sm") : post(ctx, "/admin/extensions/plugin-activate", { id: p.id }, p.suspended ? "Réactiver" : "Activer", "btn sm", `Activer « ${p.name} » ? Ce plugin est du code tiers. Il s'exécutera isolé, avec seulement ces droits : ${p.permissions.map((k) => XP.PERMISSIONS[k]).join(" ; ") || "aucun"}. Ses fichiers (${p.files}) sont figés : toute modification le suspendra.`)}${p.active && p.permissions.includes("admin-page") ? `<a class="btn ghost sm" href="/admin/ext/${esc(p.id)}">Ouvrir</a>` : ""}${!p.active && p.uploaded ? post(ctx, "/admin/extensions/plugin-delete", { id: p.id }, "Supprimer", "btn bad sm", `Supprimer le plugin ${p.name} ?`) : ""}</p></li>`;
     return `<div class="card"><h2>Plugins tiers</h2><p class="muted">Déposez un dossier dans <code>plugins/</code> (avec <code>plugin.json</code> et <code>index.mjs</code>) ou importez une archive .zip : le plugin apparaît ici, <strong>inactif</strong>. L'activation fige ses fichiers et l'exécute <strong>dans un processus isolé</strong> : il ne peut lire que son dossier, rien écrire, rien lancer, et ne voit ni la base de données, ni les secrets, ni les sauvegardes. Il ne reçoit que les données de ses permissions.</p>
 ${iso.available ? "" : '<p class="flash err" role="alert">Ce Node ne propose pas le modèle de permissions : les plugins tiers ne peuvent pas être activés.</p>'}${iso.available && !iso.network ? '<p class="flash" role="status"><strong>Réseau non verrouillé :</strong> cette version de Node ne permet pas d\'interdire l\'accès réseau à un plugin. Une permission de lecture donne donc des données qu\'il pourrait envoyer ailleurs : n\'activez que du code que vous avez relu.</p>' : ""}
 ${items.length ? `<ul class="plugins">${items.map(card).join("")}</ul>` : '<p class="muted">Aucun plugin tiers installé.</p>'}
@@ -137,8 +146,9 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}${t.builtin
       }
       if (area === "extensions" && (sub === "plugin-activate" || sub === "plugin-deactivate" || sub === "plugin-delete")) {
         const id = String(f.id || ""); if (!XP.PLUGIN_ID.test(id)) throw new Error("Identifiant de plugin invalide.");
+        const site = touchesSite(XP.find(id));                                  // un plugin qui modifie le site : le site est régénéré pour refléter l'activation ou le retrait
         if (sub === "plugin-activate") XP.activate(id); else if (sub === "plugin-deactivate") XP.deactivate(id); else XP.remove(id);
-        syncMenus(); await audit(s.user.id, { "plugin-activate": "plugin_ext_on", "plugin-deactivate": "plugin_ext_off", "plugin-delete": "plugin_ext_delete" }[sub], req, id);
+        syncMenus(); if (site) await rebuild(); await audit(s.user.id, { "plugin-activate": "plugin_ext_on", "plugin-deactivate": "plugin_ext_off", "plugin-delete": "plugin_ext_delete" }[sub], req, id);
         return back(res, "/admin/extensions", sub === "plugin-activate" ? "plugin-on" : sub === "plugin-deactivate" ? "plugin-off" : "plugin-del");
       }
       if (area === "themes" && sub === "activate") {
@@ -166,7 +176,7 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}${t.builtin
       if (req.method !== "POST") return redirect(res, `/admin/ext/${p.id}`);
       const f = Object.fromEntries(new URLSearchParams((await readBody(req, 20_000)).toString("utf8")).entries());
       if (!csrfOk(req, s, f)) return send(res, 403, V.simplePage("Requête invalide", "Jeton CSRF invalide.", [`/admin/ext/${p.id}`, "Retour"]));
-      XP.saveSettings(p.id, f); await audit(s.user.id, "plugin_ext_settings", req, p.id); return redirect(res, `/admin/ext/${p.id}?saved=1`);
+      XP.saveSettings(p.id, f); await audit(s.user.id, "plugin_ext_settings", req, p.id); if (touchesSite(p)) await rebuild(); return redirect(res, `/admin/ext/${p.id}?saved=1`);
     }
     let body = "", title = p.name;
     if (p.permissions.includes("admin-page")) {
@@ -184,7 +194,9 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}${t.builtin
     let buf; try { buf = await readBody(req, 4 * 1024 * 1024); } catch (e) { return json(res, e.status || 400, { error: "Archive trop volumineuse (4 Mo maximum)." }); }
     try {
       const r = XP.install(readZip(buf, { maxEntries: 200, maxEntry: 1_600_000, maxTotal: 3_000_000 }).map((e) => ({ name: e.name, data: e.read() })));
-      syncMenus(); await audit(s.user.id, "plugin_ext_import", req, `${r.id}${r.replaced ? " (remplacé)" : ""}`);
+      syncMenus();
+      if (r.replaced) await rebuild();   // un plugin actif remplacé est suspendu : ses contributions quittent le site
+      await audit(s.user.id, "plugin_ext_import", req, `${r.id}${r.replaced ? " (remplacé)" : ""}`);
       return json(res, 200, { ok: true, id: r.id, name: r.name, replaced: r.replaced });
     } catch (e) { return json(res, 400, { error: String(e.message).slice(0, 300) }); }
   }

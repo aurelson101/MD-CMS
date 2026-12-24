@@ -108,6 +108,15 @@ export async function handle() {
   // 8 bis. l'exemple de la documentation fonctionne tel quel
   cpSync(join(ROOT, "docs", "exemples", "plugin-bonjour"), join(copy, "plugins", "bonjour"), { recursive: true }); assert.equal((await plug("bonjour", "activate")).status, 303);
   html = await page("/admin/ext/bonjour"); assert.match(html, /Bonjour !/); assert.match(html, /Vos derniers articles/); assert.match(html, /Article A/); await plug("bonjour", "deactivate");
+  // 8 ter. un plugin qui modifie le site : l'activation régénère le site, l'administration montre ce qui a été publié, la désactivation le retire
+  cpSync(join(ROOT, "docs", "exemples", "plugin-vitrine"), join(copy, "plugins", "vitrine"), { recursive: true });
+  const distHtml = (p) => { try { return readFileSync(join(copy, "dist", p), "utf8"); } catch { return ""; } }, waitFor = async (fn, what) => { for (let i = 0; i < 100 && !fn(); i++) await new Promise((r2) => setTimeout(r2, 200)); assert.ok(fn(), what); };
+  html = await page("/admin/extensions"); assert.match(html, /Vitrine<\/strong>[\s\S]{0,400}Inactif/); assert.match(html, /Ajouter des balises discrètes dans l'en-tête de TOUTES les pages/); assert.match(html, /Publier de nouvelles pages sur votre site/); assert.match(html, /feuille de style à TOUT le site/);
+  assert.match(html, /data-confirm="[^"]*TOUTES les pages/, "la confirmation d'activation rappelle l'étendue des droits"); assert.doesNotMatch(distHtml("index.html"), /theme-color/);
+  assert.equal((await plug("vitrine", "activate")).status, 303); await waitFor(() => /name="theme-color"/.test(distHtml("index.html")) && existsSync(join(copy, "dist", "plan", "index.html")), "l'activation régénère le site avec les contributions");
+  html = await page("/admin/extensions"); assert.match(html, /Site, dernière génération[^<]*: 1 balise\(s\) d'en-tête, 2 bloc\(s\) de texte, page\(s\) <code>\/plan\/<\/code>, <code>\/notes-internes\/<\/code>, une feuille de style/);
+  assert.match(distHtml("plan/index.html"), /Article A/, "la page « Plan du site » liste les articles publiés (permission read-content)");
+  assert.equal((await plug("vitrine", "deactivate")).status, 303); await waitFor(() => !/name="theme-color"/.test(distHtml("index.html")) && !existsSync(join(copy, "dist", "plan")), "la désactivation retire les contributions du site");
   // 9. import par archive : arrive inactif dans data/plugins/, supprimable ; archives piégées refusées
   const buf = (entries) => entries.map((e) => ({ name: e.name, data: Buffer.from(e.data) })), upload = async (entries) => { const r = await admin("/admin/transfer/import", { method: "POST", body: writeZip(buf(entries)), headers: { "content-type": "application/zip", "x-source": "plugin" } }); return { status: r.status, j: await r.json().catch(() => ({})) }; };
   const ok = (n, extra = {}) => [{ name: "plugin.json", data: JSON.stringify(manifest(n, extra)) }, { name: "index.mjs", data: "export const handle = () => ({ title: 'Zip', markdown: 'depuis une archive' });" }];
