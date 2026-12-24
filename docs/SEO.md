@@ -9,24 +9,26 @@ Un panneau **SEO & GEO** apparaît dans la colonne de droite, pour les articles 
 | Champ | Effet |
 | --- | --- |
 | **Requête principale** | Le mot ou l'expression visé. Active l'analyse complète. |
+| **Requêtes secondaires** | Jusqu'à 4, séparées par des virgules (ex. `PQC, ML-KEM`). Chacune est vérifiée : présente dans le texte, dans un sous-titre ou dans le titre. |
 | **Titre SEO** | Titre de l'onglet et de Google. Vide : modèle du site (`%title% — %site%`). Variables : `%title%`, `%site%`, `%sep%`. |
 | **Méta description** | Texte sous le titre dans Google. Vide : résumé, sinon extrait automatique. |
+| Titre et description pour les réseaux sociaux | Remplacent le titre et la description dans `og:title` / `og:description` (Facebook, LinkedIn, X…), sans changer ce que voit Google. Vides : titre SEO et méta description. |
 | Canonique, image de partage, type de balisage, `noindex`, `nofollow` | Dans « Options avancées ». |
 
 L'**aperçu Google** se met à jour à la frappe. L'analyse, calculée par le serveur (un seul moteur) une seconde après la dernière frappe, donne trois notes sur 100 :
 
-- **Référencement** : requête dans le titre, la méta description, l'adresse, le premier paragraphe, un sous-titre et un texte alternatif ; densité (0,5 à 2,5 %) ; longueur du titre et de la description ; contenu assez long ; liens internes et sortants ; images et textes alternatifs ; **cannibalisation** (même requête qu'un autre contenu) ; titres et descriptions en double.
-- **Lisibilité** : longueur moyenne des phrases, part de phrases de plus de 25 mots, mots de liaison, débuts de phrase répétés, longueur des paragraphes, sous-titre au moins tous les 300 mots. Listes de mots de liaison en français et en anglais.
+- **Référencement** : requête dans le titre, la méta description, l'adresse, le premier paragraphe, un sous-titre et un texte alternatif ; densité (0,5 à 2,5 %) ; longueur du titre et de la description ; contenu assez long ; liens internes et sortants ; images et textes alternatifs ; **cannibalisation** (même requête qu'un autre contenu) ; titres et descriptions en double ; requêtes secondaires ; longueur de la requête (1 à 4 mots) ; chiffre ou mot fort dans le titre (conseil, jamais une pénalité) ; adresse de plus de 75 caractères. Sous l'analyse, des **liens internes suggérés** : les contenus de même sujet que ce texte ne cite pas encore.
+- **Lisibilité** : longueur moyenne des phrases, part de phrases de plus de 25 mots, mots de liaison, débuts de phrase répétés, longueur des paragraphes, sous-titre au moins tous les 300 mots, **indice de facilité de lecture** (Kandel & Moles en français, Flesch en anglais, seuils assouplis pour les textes techniques). Listes de mots de liaison en français et en anglais.
 - **Moteurs IA (GEO)** : réponse directe dans le premier paragraphe, sous-titres en questions, listes ou tableaux, sources citées, fraîcheur, description écrite à la main.
 
-Les champs sont enregistrés dans le front matter (`seo_title`, `seo_description`, `seo_keyword`, `seo_canonical`, `seo_noindex`, `seo_nofollow`, `seo_image`, `seo_type`). Des fichiers Markdown écrits à la main avec ces clés fonctionnent. Plugin désactivé, les champs restent dans les fichiers : un enregistrement depuis l'éditeur ne les efface pas.
+Les champs sont enregistrés dans le front matter (`seo_title`, `seo_description`, `seo_keyword`, `seo_canonical`, `seo_noindex`, `seo_nofollow`, `seo_image`, `seo_type`, `seo_keywords`, `seo_og_title`, `seo_og_description`). Des fichiers Markdown écrits à la main avec ces clés fonctionnent. Plugin désactivé, les champs restent dans les fichiers : un enregistrement depuis l'éditeur ne les efface pas.
 
 ## Les onglets
 
-- **Tableau de bord** : notes moyennes, contenus sans méta description ou sans requête, titres en double, boucles de redirection, présence de `sitemap.xml`, `robots.txt`, `llms.txt`, et les 10 contenus à améliorer en premier.
+- **Tableau de bord** : notes moyennes, **contenus orphelins** (aucun autre article ne renvoie vers eux), contenus sans méta description ou sans requête, titres en double, boucles de redirection, présence de `sitemap.xml`, `robots.txt`, `llms.txt`, et les 10 contenus à améliorer en premier.
 - **Contenus** : titre SEO, méta description et requête de tous les contenus dans un seul tableau, avec les valeurs automatiques en grisé. Seuls les champs modifiés sont réécrits ; statut, date et tags ne bougent pas, et la version précédente reste dans l'historique.
 - **Redirections** : voir ci-dessous.
-- **Réglages** : modèle de titre et séparateur, titre et description de l'accueil, `noindex` des pages de tags, d'archives et de séries (elles quittent aussi le plan du site), compte X, image de partage par défaut, type de balisage, balisage `FAQPage` (articles avec au moins 2 sous-titres en question).
+- **Réglages** : modèle de titre et séparateur, titre et description de l'accueil, `noindex` des pages de tags, d'archives et de séries (elles quittent aussi le plan du site), compte X, **profils du site** (balisage `sameAs`), **codes de vérification** Google Search Console, Bing, Yandex et Pinterest (le code seul ou la balise entière : la balise est ajoutée à toutes les pages), image de partage par défaut, type de balisage, balisage `FAQPage` (articles avec au moins 2 sous-titres en question).
 - **Moteurs IA (GEO)** : publication de `llms.txt`, `llms-full.txt` et des versions Markdown (`/mon-article/index.md`) ; présentation ajoutée en tête de `llms.txt` ; politique par robot d'IA (suivre le pare-feu, autoriser, bloquer) ; règles `robots.txt` supplémentaires.
 
 Un contenu en `noindex` est retiré du plan du site, de `llms.txt`, de `llms-full.txt` et des versions Markdown.

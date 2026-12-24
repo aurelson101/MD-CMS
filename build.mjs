@@ -303,12 +303,16 @@ const sidebarRight = () => (SIDE.right ? `<aside class="side-right">\n${SIDE.rig
 
 
 const ldJson = (o) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, "\\u003c")}</script>`;
-const seo = ({ title, description, path, type = "website", ld, published, modified, tags = [], md, noindex = false, nofollow = false, robots = "", image, locale = DEF_LOCALE }) => `<meta name="author" content="${esc(author)}">
+// Balises de vérification de propriété (Search Console, Bing Webmaster, Yandex, Pinterest) : le code seul est enregistré, la balise est reconstruite ici
+const VERIFY = { google: "google-site-verification", bing: "msvalidate.01", yandex: "yandex-verification", pinterest: "p:domain_verify" };
+const verifyMeta = () => (SEOON ? Object.entries(VERIFY).filter(([k]) => SX.verify[k]).map(([k, n]) => `<meta name="${n}" content="${esc(SX.verify[k])}">\n`).join("") : "");
+const seo = ({ title, description, path, type = "website", ld, published, modified, tags = [], md, noindex = false, nofollow = false, robots = "", image, locale = DEF_LOCALE, ogTitle = "", ogDescription = "" }) => `<meta name="author" content="${esc(author)}">
+${verifyMeta()}
 <meta name="robots" content="${robots || (noindex ? "noindex,nofollow,noarchive" : nofollow ? "index,nofollow,max-snippet:-1,max-image-preview:large" : "index,follow,max-snippet:-1,max-image-preview:large")}">
 <meta property="og:site_name" content="${esc(SITE.title)}">
 <meta property="og:type" content="${type}">
-<meta property="og:title" content="${esc(title)}">
-<meta property="og:description" content="${esc(description)}">
+<meta property="og:title" content="${esc(ogTitle || title)}">
+<meta property="og:description" content="${esc(ogDescription || description)}">
 <meta property="og:url" content="${SITE.url}${path}">
 <meta property="og:locale" content="${locale}">
 ${ogUrl(image) ? `<meta property="og:image" content="${SITE.url}${ogUrl(image)}">\n` : ""}${published ? `<meta property="article:published_time" content="${published}">
@@ -464,7 +468,7 @@ const todayIso = new Date().toISOString().slice(0, 10);
 // Date de dernière modification réelle (fichier source), sans dépasser aujourd'hui ; la date de publication sert de plancher
 const modOf = (dir, p) => { try { const d = lstatSync(join(ROOT, dir, `${p.slug}.md`)).mtime.toISOString().slice(0, 10); return d > todayIso ? todayIso : d > (p.date || "") ? d : p.date || d; } catch { return p.date || todayIso; } };
 const postMod = new Map(posts.map((p) => [p.slug, modOf("posts", p)]));
-const person = { "@type": "Person", name: author, url: `${SITE.url}/`, ...(logoUrl || avatarUrl ? { image: SITE.url + (logoUrl || avatarUrl) } : {}) };
+const person = { "@type": "Person", name: author, url: `${SITE.url}/`, ...(SEOON && SX.social.profiles.length ? { sameAs: SX.social.profiles } : {}), ...(logoUrl || avatarUrl ? { image: SITE.url + (logoUrl || avatarUrl) } : {}) };
 
 // Listes paginées (accueil, tags)
 // « Les plus lus » : affiché seulement quand il y a assez de lectures (au moins 2 articles à 5 lectures ou plus sur 30 jours)
@@ -556,7 +560,7 @@ function postPage(p, { path, preview = false, prev, next }) {
   const M = SEOON ? resolveMeta(p, SX, SITE) : null, desc = M ? M.description : p.description || p.excerpt || SITE.description;
   return page({
     title: M ? M.title : `${p.title} — ${SITE.title}`, description: desc, path, canonical: canonicalOf(M),
-    head: (preview ? "" : hreflang(p.slug)) + seo({ title: M ? M.shortTitle : p.title, description: desc, path, type: "article", published: p.date, modified: postMod.get(p.slug), tags: p.tags, md: preview ? undefined : `/${p.slug}/index.md`, image: M?.image && hasMedia(M.image) ? M.image : hasMedia(p.image) ? p.image : p.slug, noindex: preview || Boolean(M?.noindex), nofollow: Boolean(M?.nofollow), ld: preview ? undefined : { "@context": "https://schema.org", "@graph": [
+    head: (preview ? "" : hreflang(p.slug)) + seo({ title: M ? M.shortTitle : p.title, description: desc, path, type: "article", published: p.date, modified: postMod.get(p.slug), tags: p.tags, md: preview ? undefined : `/${p.slug}/index.md`, image: M?.image && hasMedia(M.image) ? M.image : hasMedia(p.image) ? p.image : p.slug, noindex: preview || Boolean(M?.noindex), nofollow: Boolean(M?.nofollow), ogTitle: M?.ogTitle, ogDescription: M?.ogDescription, ld: preview ? undefined : { "@context": "https://schema.org", "@graph": [
       { "@type": M?.type || "BlogPosting", headline: p.title, description: desc, datePublished: p.date, dateModified: postMod.get(p.slug) || p.date, inLanguage: SITE.lang, articleSection: p.tags[0] || undefined, timeRequired: `PT${Math.max(1, p.minutes || 1)}M`, isPartOf: { "@type": "Blog", name: SITE.title, url: `${SITE.url}/` }, keywords: p.tags.join(", ") || undefined, wordCount: p.text.split(" ").filter(Boolean).length, ...(ogUrl(p.image) ? { image: [`${SITE.url}${ogUrl(p.image)}`] } : {}), author: person, publisher: person, mainEntityOfPage: `${SITE.url}${path}`, url: `${SITE.url}${path}`, commentCount: commentCount(p.slug) },
       crumbLd(crumbs),
       ...(SX.schema.faq && (p.faq ??= faqOf(p.body)).length >= 2 ? [{ "@type": "FAQPage", mainEntity: p.faq.map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: q.a } })) }] : []),
@@ -610,7 +614,7 @@ for (const p of listItems("post", { drafts: true })) {
 for (const p of pages) {
   const crumbs = [["Accueil", "/"], [p.title, `/${p.slug}/`]];
   const M = SEOON ? resolveMeta(p, SX, SITE) : null;
-  write(p.slug, page({ title: M ? M.title : `${p.title} — ${SITE.title}`, description: M ? M.description : p.description || p.excerpt || SITE.description, path: `/${p.slug}/`, canonical: canonicalOf(M), head: seo({ title: M ? M.shortTitle : p.title, description: M ? M.description : p.description || SITE.description, path: `/${p.slug}/`, noindex: Boolean(M?.noindex), nofollow: Boolean(M?.nofollow), image: M?.image && hasMedia(M.image) ? M.image : undefined, ld: { "@context": "https://schema.org", ...crumbLd(crumbs) } }), body: `${breadcrumb(crumbs)}<article class="post"><h1>${esc(p.title)}</h1>${p.html}</article>` }));
+  write(p.slug, page({ title: M ? M.title : `${p.title} — ${SITE.title}`, description: M ? M.description : p.description || p.excerpt || SITE.description, path: `/${p.slug}/`, canonical: canonicalOf(M), head: seo({ title: M ? M.shortTitle : p.title, description: M ? M.description : p.description || SITE.description, path: `/${p.slug}/`, noindex: Boolean(M?.noindex), nofollow: Boolean(M?.nofollow), ogTitle: M?.ogTitle, ogDescription: M?.ogDescription, image: M?.image && hasMedia(M.image) ? M.image : undefined, ld: { "@context": "https://schema.org", ...crumbLd(crumbs) } }), body: `${breadcrumb(crumbs)}<article class="post"><h1>${esc(p.title)}</h1>${p.html}</article>` }));
 }
 
 // Pages optionnelles (Réglages) : « Par où commencer », glossaire

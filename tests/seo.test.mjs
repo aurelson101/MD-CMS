@@ -42,7 +42,7 @@ test("Champs seo_* : nettoyés, écrits dans le front matter, relus à l'identiq
       c.saveItem("post", { slug: "b", title: "B", date: "2026-01-02", body: "x" });
       console.log(JSON.stringify({ a: c.readItem("post", "a").seo, b: c.readItem("post", "b").seo, raw: (await import("node:fs")).readFileSync(${JSON.stringify(join(dir, "posts", "b.md"))}, "utf8") }));`], { cwd: dir, encoding: "utf8" });
     const r = JSON.parse(out);
-    assert.deepEqual(r.a, { title: "Titre SEO", description: "Une description", keyword: "autre", canonical: "", noindex: true, nofollow: false, image: "", type: "TechArticle" });
+    assert.deepEqual(r.a, { title: "Titre SEO", description: "Une description", keyword: "autre", canonical: "", noindex: true, nofollow: false, image: "", type: "TechArticle", keywords: "", ogTitle: "", ogDescription: "" });
     assert.deepEqual(r.b, S.emptySeo()); assert.doesNotMatch(r.raw, /seo_/, "un contenu sans réglage SEO n'ajoute aucune ligne");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -98,6 +98,37 @@ test("Robustesse : texte hostile (200 000 accents graves, blocs jamais fermés, 
 test("FAQ : un titre en question suivi de sa réponse ; réponses trop courtes et code ignorés", () => {
   const f = S.faqOf("## Qu'est-ce que le PQC ?\n\nLa cryptographie post-quantique résiste aux ordinateurs quantiques.\n\n## Un titre sans question\n\nTexte.\n\n### Comment migrer ?\n\n```bash\nopenssl\n```\n\n## Pourquoi maintenant ?\n\nParce que les données interceptées aujourd'hui seront déchiffrées demain.");
   assert.deepEqual(f.map((x) => x.q), ["Qu'est-ce que le PQC ?", "Pourquoi maintenant ?"]); assert.match(f[0].a, /résiste/);
+});
+
+test("Requêtes secondaires, titre et description de partage : nettoyés, écrits dans le front matter, relus ; vérification des moteurs et profils validés", () => {
+  const c = S.cleanSeo({ seo_keyword: "PQC", seo_keywords: " ML-KEM ,pqc, Kyber;ML-KEM\nA, B, C, D ", seo_og_title: "Titre\nsocial", seo_og_description: "d".repeat(400) });
+  assert.equal(c.keywords, "ML-KEM, Kyber, A, B", "4 au maximum, sans doublon ni la requête principale"); assert.equal(c.ogTitle, "Titre social"); assert.equal(c.ogDescription.length, 300);
+  const head = S.seoHead(c).join("\n"); assert.match(head, /seo_keywords: ML-KEM, Kyber, A, B/); assert.match(head, /seo_og_title: Titre social/);
+  const back = S.seoFromMeta({ seo_keyword: "PQC", seo_keywords: "ML-KEM, Kyber", seo_og_title: "T", seo_og_description: "D" }); assert.deepEqual([back.keywords, back.ogTitle, back.ogDescription], ["ML-KEM, Kyber", "T", "D"]);
+  assert.deepEqual(S.seoHead(S.emptySeo()), [], "rien d'écrit quand tout est vide");
+  const v = S.normaliseSettings({ verify: { google: '<meta name="google-site-verification" content="abc_DEF-1234567890" />', bing: '"><script>', yandex: "court", pinterest: "pin-1234567890" }, social: { profiles: ["https://github.com/moi", "javascript:alert(1)", "http://non-https.example/x", "https://exemple.org/a b", "https://github.com/moi", "https://x.com/moi"] } });
+  assert.deepEqual(v.verify, { google: "abc_DEF-1234567890", bing: "", yandex: "", pinterest: "pin-1234567890" }); assert.deepEqual(v.social.profiles, ["https://github.com/moi", "https://x.com/moi"]);
+  assert.deepEqual(S.normaliseSettings({ social: { profiles: "https://a.example/x, https://b.example/y" } }).social.profiles, ["https://a.example/x", "https://b.example/y"], "saisie d'un formulaire : liste séparée par des espaces ou virgules");
+});
+test("Analyse : requêtes secondaires, chiffre et mot fort dans le titre, longueur d'adresse, indice de lisibilité", () => {
+  const body = "Le PQC protège vos données. Le chiffrement post-quantique résiste aux ordinateurs quantiques.\n\n## Choisir ML-KEM\n\nL'algorithme ML-KEM remplace RSA pour l'échange de clés.";
+  const r = S.analyse(item({ title: "5 conseils : le guide complet", slug: "x".repeat(90), body, seo: { keyword: "chiffrement post-quantique", keywords: "ML-KEM, Kyber, PQC" } }), { site: SITE });
+  assert.equal(by(r, "kw2-ml-kem").level, "good", "dans un sous-titre"); assert.equal(by(r, "kw2-kyber").level, "bad", "absente du texte"); assert.equal(by(r, "kw2-pqc").level, "ok", "dans le texte seulement");
+  assert.equal(by(r, "title-number").level, "good"); assert.equal(by(r, "title-power").level, "good"); assert.equal(by(r, "url-len").level, "ok");
+  assert.equal(by(S.analyse(item({ title: "Un titre", body }), { site: SITE }), "title-number").level, "info", "un conseil, jamais un échec");
+  assert.equal(by(S.analyse(item({ body, seo: { keyword: "un deux trois quatre cinq six" } }), { site: SITE }), "kw-length").level, "ok");
+  const easy = "Le chat dort sur le lit. Il fait beau aujourd'hui. Nous avons mangé du pain. Tu as vu le ciel bleu. Elle a lu un livre. Le soleil se lève tôt ce matin.";
+  const hard = "L'implémentation cryptographique post-quantique nécessite considérablement d'investigations expérimentales préalablement approfondies. L'interopérabilité institutionnelle conditionnera inévitablement l'harmonisation réglementaire internationale. La standardisation algorithmique représente fondamentalement une problématique multidimensionnelle. Cette caractéristique institutionnelle détermine essentiellement l'acceptabilité opérationnelle.";
+  assert.equal(by(S.analyse(item({ body: easy }), { site: SITE }), "flesch").level, "good"); assert.equal(by(S.analyse(item({ body: hard }), { site: SITE }), "flesch").level, "bad");
+  assert.equal(S.fleschScore(["a b", "c d"]), null, "trop court pour être mesuré"); assert.ok(S.fleschScore(easy.split(/(?<=\.)\s/), "en") > 0);
+});
+test("Maillage : suggestions de liens internes (sans les liens existants) et contenus orphelins", () => {
+  const others = [{ slug: "migrer-vers-ml-kem", title: "Migrer vers ML-KEM étape par étape", keyword: "ml-kem" }, { slug: "recette-tarte", title: "Recette de tarte aux pommes", keyword: "tarte" }, { slug: "deja-lie", title: "Chiffrement symétrique expliqué", keyword: "chiffrement symétrique" }, { slug: "chiffrement-post-quantique", title: "soi-même", keyword: "chiffrement" }];
+  const it = item({ body: "Le chiffrement symétrique reste solide. Pour échanger des clés, la migration vers ML-KEM se prépare.\n\nVoir [le rappel](/deja-lie/)." });
+  assert.deepEqual(S.linkSuggestions(it, others).map((x) => x.slug), ["migrer-vers-ml-kem"], "déjà lié, hors sujet et soi-même exclus");
+  assert.deepEqual(S.analyse(it, { site: SITE, others }).suggestions.map((x) => x.slug), ["migrer-vers-ml-kem"]);
+  const o = S.orphans([{ slug: "a", body: "[b](/b/) et [lui-même](/a/)" }, { slug: "b", body: "![image](/c/) texte" }, { slug: "c", body: "[a](a/) [absent](/zzz/)" }]).map((x) => x.slug);
+  assert.deepEqual(o, ["c"], "une image ne compte pas, un lien vers soi-même non plus ; a est lié depuis c, b depuis a");
 });
 
 test("Redirections : validation (origine, cible, codes, pages existantes, réservés), normalisation, boucles et chaînes", () => {
@@ -187,6 +218,20 @@ test("Génération : titre, description, canonique, robots, image, type de balis
   const robots = dist("robots.txt"); assert.match(robots, /User-agent: \*\n[\s\S]*Disallow: \/brouillons\//); assert.match(robots, /User-agent: GPTBot\nDisallow: \/\n/); assert.match(robots, /User-agent: ClaudeBot\nAllow: \//);
 });
 
+test("Génération : titre et description de partage, balises de vérification, profils sameAs ; plugin désactivé = aucune de ces balises", () => {
+  post("d", "description: Résumé de D\nseo_og_title: Titre pour LinkedIn\nseo_og_description: Accroche sociale de D");
+  const cfg = JSON.parse(readFileSync(join(copy, "config", "seo.json"), "utf8"));
+  writeFileSync(join(copy, "config", "seo.json"), JSON.stringify({ ...cfg, verify: { google: "abc_DEF-1234567890", bing: "bing-1234567890" }, social: { ...(cfg.social || {}), profiles: ["https://github.com/moi"] } }));
+  build();
+  const d = dist("d/index.html");
+  assert.match(d, /<meta property="og:title" content="Titre pour LinkedIn">/); assert.match(d, /<meta property="og:description" content="Accroche sociale de D">/); assert.match(d, /<title>D — [^<]+<\/title>/, "l'onglet garde le titre normal");
+  assert.match(d, /<meta name="description" content="Résumé de D">/, "Google garde la méta description");
+  assert.match(dist("index.html"), /<meta name="google-site-verification" content="abc_DEF-1234567890">/); assert.match(dist("index.html"), /<meta name="msvalidate\.01" content="bing-1234567890">/); assert.match(dist("index.html"), /"sameAs":\["https:\/\/github\.com\/moi"\]/);
+  assert.doesNotMatch(dist("c/index.html"), /og:title" content="Titre pour/, "les autres contenus ne reprennent pas ce titre");
+  setPlugin(false); build();
+  assert.doesNotMatch(dist("index.html"), /google-site-verification|sameAs/); setPlugin(true); rmSync(join(copy, "posts", "d.md")); build();
+});
+
 test("Génération : redirections (301, 302, 410, préfixe) en pages, en nginx et en .htaccess ; page existante jamais écrasée ; cible absente ignorée ; plugin désactivé = comportement d'origine", () => {
   writeFileSync(join(copy, "config", "seo-redirects.json"), JSON.stringify({ list: [
     { from: "/2020/vieil-article/", to: "/a/", code: 301, kind: "exact" }, { from: "/temporaire/", to: "/c/", code: 302, kind: "exact" }, { from: "/supprime/", to: "", code: 410, kind: "exact" },
@@ -243,7 +288,7 @@ test("Administration : plugin actif par défaut, éditeur avec panneau SEO, anal
   // Éditeur : panneau présent et pré-rempli
   writeFileSync(join(copy, "posts", "mon-guide.md"), "---\ntitle: Mon guide\ndate: 2026-01-01\nseo_keyword: chiffrement\nseo_title: Le titre SEO\n---\n\nTexte du guide.\n");
   let html = await (await admin("/admin/posts/mon-guide")).text();
-  assert.match(html, /id="seo-box"/); assert.match(html, /name="seo_keyword"[^>]*value="chiffrement"/); assert.match(html, /name="seo_title"[^>]*value="Le titre SEO"/); assert.match(html, /id="serp-t"/);
+  assert.match(html, /id="seo-box"/); assert.match(html, /name="seo_keyword"[^>]*value="chiffrement"/); assert.match(html, /name="seo_title"[^>]*value="Le titre SEO"/); assert.match(html, /id="serp-t"/); assert.match(html, /name="seo_keywords"/); assert.match(html, /name="seo_og_title"/);
   // Enregistrer depuis l'éditeur écrit les champs ; un enregistrement SANS panneau (plugin désactivé) les conserve
   r = await admin("/admin/posts/save", form({ isNew: "0", slug: "mon-guide", title: "Mon guide", date: "2026-01-01", body: "Texte du guide.", action: "publish", seo_keyword: "chiffrement", seo_title: "Nouveau titre SEO", seo_description: "Ma méta", seo_noindex: "1", description: "" }));
   assert.equal(r.status, 303, await r.text()); let raw = readFileSync(join(copy, "posts", "mon-guide.md"), "utf8"); assert.match(raw, /seo_title: Nouveau titre SEO/); assert.match(raw, /seo_description: Ma méta/); assert.match(raw, /seo_noindex: true/);
@@ -276,6 +321,9 @@ test("Administration : plugin actif par défaut, éditeur avec panneau SEO, anal
   // Réglages
   r = await admin("/admin/seo/settings", form({ section: "general", titleTemplate: "%title% | %site%", sep: "|", homeTitle: "Accueil réglé", noindex_tags: "1", twitter: "unblog" })); assert.equal(r.status, 303);
   const cfg = JSON.parse(readFileSync(join(copy, "config", "seo.json"), "utf8")); assert.equal(cfg.noindex.tags, true); assert.equal(cfg.social.twitter, "@unblog"); assert.equal(cfg.homeTitle, "Accueil réglé");
+  r = await admin("/admin/seo/settings", form({ section: "general", titleTemplate: "%title% | %site%", sep: "|", homeTitle: "Accueil réglé", noindex_tags: "1", twitter: "unblog", vGoogle: '<meta name="google-site-verification" content="abc_DEF-1234567890">', vBing: "x\"><script>", profiles: "https://github.com/moi\njavascript:alert(1)" })); assert.equal(r.status, 303);
+  const cfg2 = JSON.parse(readFileSync(join(copy, "config", "seo.json"), "utf8")); assert.equal(cfg2.verify.google, "abc_DEF-1234567890"); assert.equal(cfg2.verify.bing, ""); assert.deepEqual(cfg2.social.profiles, ["https://github.com/moi"]);
+  assert.match(await (await admin("/admin/seo/reglages")).text(), /name="vGoogle"[^>]*value="abc_DEF-1234567890"/);
   r = await admin("/admin/seo/settings", form({ section: "geo", llmsTxt: "1", intro: "Présentation", bot__GPTBot: "block", bot__CCBot: "n'importe quoi", robotsExtra: "Disallow: /x/\n<b>" })); assert.equal(r.status, 303);
   const g = JSON.parse(readFileSync(join(copy, "config", "seo.json"), "utf8")); assert.deepEqual(g.geo.bots, { GPTBot: "block" }); assert.equal(g.geo.llmsFull, false); assert.equal(g.robotsExtra, "Disallow: /x/"); assert.equal(g.noindex.tags, true, "les réglages généraux ne sont pas écrasés");
   await wait(() => /Disallow: \/x\//.test(dist("robots.txt")) && /Accueil réglé/.test(dist("index.html")), "génération après réglages");

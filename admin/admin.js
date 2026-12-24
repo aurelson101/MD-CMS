@@ -135,7 +135,7 @@ if (body && preview) {
       try {
         const r = await fetch("/admin/seo/analyse", { method: "POST", headers: { "x-csrf": csrf, "content-type": "application/json" }, body: JSON.stringify({
           slug: f.slug ? f.slug.value : "", kind: seoBox.dataset.kind, title: title.value, body: body.value, description: f.description ? f.description.value : "", date: f.date ? f.date.value : "", checked: f.checked ? f.checked.value : "", image: f.image ? f.image.value : "",
-          seo: { keyword: kwF.value, title: stF.value, description: sdF.value, canonical: f.seo_canonical ? f.seo_canonical.value : "", noindex: f.seo_noindex ? f.seo_noindex.checked : false, nofollow: f.seo_nofollow ? f.seo_nofollow.checked : false, image: f.seo_image ? f.seo_image.value : "", type: f.seo_type ? f.seo_type.value : "" } }) });
+          seo: { keyword: kwF.value, title: stF.value, description: sdF.value, canonical: f.seo_canonical ? f.seo_canonical.value : "", noindex: f.seo_noindex ? f.seo_noindex.checked : false, nofollow: f.seo_nofollow ? f.seo_nofollow.checked : false, image: f.seo_image ? f.seo_image.value : "", type: f.seo_type ? f.seo_type.value : "", keywords: f.seo_keywords ? f.seo_keywords.value : "", ogTitle: f.seo_og_title ? f.seo_og_title.value : "", ogDescription: f.seo_og_description ? f.seo_og_description.value : "" } }) });
         if (me !== seq || !r.ok) return;
         const j = await r.json(); if (me !== seq) return;
         badge.replaceChildren(...["seo", "read", "geo"].map((g) => el("span", { className: "pill " + CLS[j.level[g]], title: GROUP[g], textContent: { seo: "SEO", read: "Lis.", geo: "IA" }[g] + " " + j.score[g] })));
@@ -143,6 +143,10 @@ if (body && preview) {
         for (const g of ["seo", "read", "geo"]) {
           items.push(el("li", { className: "grp", textContent: GROUP[g] + " — " + j.score[g] + "/100" }));
           for (const c of j.checks.filter((x) => x.group === g)) items.push(el("li", { className: CLS[c.level], textContent: MARK[c.level] + c.text }));
+        }
+        if (j.suggestions && j.suggestions.length) {
+          items.push(el("li", { className: "grp", textContent: "Liens internes suggérés" }));
+          for (const x of j.suggestions) items.push(el("li", { className: "info", textContent: "ℹ « " + x.title + " » : [texte](/" + x.slug + "/)" }));
         }
         list.replaceChildren(...items);
       } catch { /* hors ligne : l'aperçu reste affiché */ }
