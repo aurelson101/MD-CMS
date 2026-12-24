@@ -18,7 +18,7 @@ symlinkSync(join(ROOT, "node_modules"), join(copy, "node_modules")); for (const 
 for (const f of ["plugins.json", "plugins-external.json", "previews.json"]) rmSync(join(copy, "config", f), { force: true });
 rmSync(join(copy, "plugins"), { recursive: true, force: true }); mkdirSync(join(copy, "plugins"), { recursive: true });
 writeFileSync(join(copy, "posts", "a.md"), "---\ntitle: Article A\ndate: 2026-01-01\n---\n\nTexte.\n");
-const env = { ...process.env, DATA_DIR: join(copy, "data"), SMTP_USER: "", SMTP_TOKEN: "", DATABASE_URL: "", PLUGIN_TIMEOUT_MS: "1500" };
+const env = { ...process.env, DATA_DIR: join(copy, "data"), SMTP_USER: "", SMTP_TOKEN: "", DATABASE_URL: "", PLUGIN_TIMEOUT_MS: "1500", APP_KEY: "ab".repeat(32), SECRET_PROBE: "ne-doit-pas-fuiter" };   // vraies valeurs côté serveur : le plugin ne doit en voir aucune
 const put = (root, id, files) => { for (const [n, c] of Object.entries(files)) { const p = join(copy, root, id, n); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, typeof c === "string" ? c : JSON.stringify(c)); } };
 const manifest = (id, o = {}) => ({ id, name: `Plugin ${id}`, version: "1.0.0", author: "Test", description: `Plugin d'essai ${id}`, permissions: [], ...o });
 
@@ -46,7 +46,8 @@ export async function handle() {
   r.push(await essai("écrire ailleurs", () => writeFileSync("/tmp/intrus-mdcms.txt", "x")));
   r.push(await essai("lancer un processus", () => { const x = spawnSync("ls"); if (x.error) throw x.error; }));
   r.push(await essai("créer un thread", async () => { const { Worker } = await import("node:worker_threads"); new Worker("1", { eval: true }); }));
-  r.push(await essai("variable APP_KEY", () => { if (process.env.APP_KEY) throw new Error("vue"); if (Object.keys(process.env).length) throw new Error("env non vide"); }));
+  r.push("- APP_KEY : " + (process.env.APP_KEY ? "VISIBLE" : "invisible"));
+  r.push("- variables sensibles : " + (Object.keys(process.env).some((k) => /KEY|TOKEN|PASS|SECRET|SMTP|DATABASE/i.test(k)) ? "VISIBLES" : "aucune"));
   return { title: "Essais", markdown: r.join("\\n") };
 }` });
   put("plugins", "lent", { "plugin.json": manifest("lent", { permissions: ["admin-page"], menu: { group: "outils", label: "Lent", icon: "puzzle" } }), "index.mjs": "export async function handle() { for (;;) {} }" });
@@ -91,7 +92,8 @@ export async function handle() {
   assert.equal((await plug("demo", "activate")).status, 303); assert.equal((await admin("/admin/ext/demo")).status, 200, "réactivé : nouvelle empreinte");
   // 5. plugin malveillant : tout est refusé
   await plug("malin", "activate"); html = await page("/admin/ext/malin");
-  for (const essai of ["lire config/site.json", "lire /etc/hosts", "lire la base", "écrire dans son dossier", "écrire ailleurs", "lancer un processus", "créer un thread", "variable APP_KEY"]) assert.match(html, new RegExp(`${essai} : REFUSÉ`), `${essai} doit être refusé`);
+  for (const essai of ["lire config/site.json", "lire /etc/hosts", "lire la base", "écrire dans son dossier", "écrire ailleurs", "lancer un processus", "créer un thread"]) assert.match(html, new RegExp(`${essai} : REFUSÉ`), `${essai} doit être refusé`);
+  assert.match(html, /APP_KEY : invisible/, "la clé de chiffrement du serveur n'est pas transmise"); assert.match(html, /variables sensibles : aucune/, "aucune variable d'environnement du serveur n'est transmise"); assert.doesNotMatch(html, /ne-doit-pas-fuiter/);
   assert.doesNotMatch(html, /AUTORISÉ/); assert.ok(!existsSync(join(copy, "plugins", "malin", "intrus.txt")) && !existsSync("/tmp/intrus-mdcms.txt"), "aucun fichier écrit");
   // 6. plugin qui boucle : délai dépassé, le serveur reste disponible
   await plug("lent", "activate"); const t0 = Date.now(); html = await page("/admin/ext/lent"); assert.match(html, /Délai dépassé/); assert.ok(Date.now() - t0 < 4000, "tué à temps"); assert.equal((await admin("/admin/dashboard")).status, 200);
