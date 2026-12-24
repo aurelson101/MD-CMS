@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync, existsSync, renameSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import * as IN from "../lib/indexnow.mjs";
 import { ROOT, DATA, getSite, getMediaMeta } from "../lib/config.mjs";
 import { esc } from "../lib/markdown.mjs";
 import { listItems, todayParis, coverName } from "../lib/content.mjs";
@@ -10,7 +11,7 @@ import { isActive } from "../lib/plugins.mjs";
 import { hostingOf, edgeConfig } from "../edge/htaccess.mjs";
 import { orphans as findOrphans, monitor404, getIgnored404, saveIgnored404, SEO_ID, AI_BOTS, SCHEMA_TYPES, CODES, getSeo, saveSeo, cleanSeo, analyse, resolveMeta, seoTitle, getRules, saveRules, allRules, checkRule, analyseChains, toCsv, parseCsv, normFrom } from "../lib/seo.mjs";
 
-const MSG = { saved: "Réglages enregistrés, site régénéré.", rows: "Modifications enregistrées, site régénéré.", add: "Redirection enregistrée, site régénéré.", del: "Redirection supprimée, site régénéré.", imp: "Import terminé, site régénéré.", nf: "Redirection créée, site régénéré.", nfign: "Adresse ignorée.", nfres: "Adresse remise dans la liste.", adopt: "Anciennes règles reprises dans le plugin, site régénéré." };
+const MSG = { saved: "Réglages enregistrés, site régénéré.", rows: "Modifications enregistrées, site régénéré.", add: "Redirection enregistrée, site régénéré.", del: "Redirection supprimée, site régénéré.", imp: "Import terminé, site régénéré.", nf: "Redirection créée, site régénéré.", nfign: "Adresse ignorée.", nfres: "Adresse remise dans la liste.", inset: "Réglage IndexNow enregistré, site régénéré.", insent: "Adresses envoyées à IndexNow : voir l'état ci-dessous.", innone: "Rien de nouveau à signaler : toutes les adresses ont déjà été envoyées.", inkey: "Nouvelle clé IndexNow créée, site régénéré.", incheck: "Le fichier clé est accessible et correct.", adopt: "Anciennes règles reprises dans le plugin, site régénéré." };
 const TABS = [["", "Tableau de bord"], ["contenus", "Contenus"], ["redirections", "Redirections"], ["404", "Erreurs 404"], ["reglages", "Réglages"], ["geo", "Moteurs IA (GEO)"]];
 const level = (l) => (l === "good" ? "ok" : l === "ok" ? "warn" : "bad");
 const pill = (label, n, lv) => `<span class="pill ${level(lv)}" title="${esc(label)}">${esc(label)} ${n}</span>`;
@@ -156,7 +157,22 @@ ${V.field("Titre de l'accueil", `<input name="homeTitle" maxlength="120" value="
 <div class="card"><h2>Réseaux sociaux et balisage</h2><div class="grid2">${V.field("Compte X / Twitter du site", `<input name="twitter" maxlength="16" value="${esc(c.social.twitter)}" placeholder="@moncompte">`)}${V.field("Image de partage par défaut", `<input name="socialImage" list="seo-imgs" maxlength="100" value="${esc(c.social.image)}" placeholder="Vide = image du site"><datalist id="seo-imgs">${mediaNames.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>`)}</div>
 ${V.field("Profils du site sur les réseaux (un par ligne)", `<textarea name="profiles" rows="3" maxlength="900" placeholder="https://github.com/moncompte&#10;https://www.linkedin.com/in/moncompte">${esc(c.social.profiles.join("\n"))}</textarea>`, "Ajoutés au balisage (sameAs) : Google relie ainsi votre site à vos comptes. Adresses https:// uniquement, 8 au maximum.")}
 ${V.field("Type de balisage des articles", sel("defaultType", c.schema.defaultType, Object.entries(SCHEMA_TYPES)))}${chk("faq", c.schema.faq, "Ajouter le balisage FAQPage", "Quand un article contient au moins 2 sous-titres en question (« Comment… ? ») suivis d'une réponse. Google n'affiche plus ces encarts que pour certains sites, mais les moteurs IA s'en servent.")}</div>
-<div class="card"><h2>Vérification des moteurs de recherche</h2><p class="muted">Collez le code de vérification (ou la balise entière) donné par chaque outil : la balise correspondante est ajoutée à toutes les pages.</p><div class="grid2">${V.field("Google Search Console", `<input name="vGoogle" maxlength="200" value="${esc(c.verify.google)}" autocomplete="off">`)}${V.field("Bing Webmaster Tools", `<input name="vBing" maxlength="200" value="${esc(c.verify.bing)}" autocomplete="off">`)}${V.field("Yandex Webmaster", `<input name="vYandex" maxlength="200" value="${esc(c.verify.yandex)}" autocomplete="off">`)}${V.field("Pinterest", `<input name="vPinterest" maxlength="200" value="${esc(c.verify.pinterest)}" autocomplete="off">`)}</div></div><p><button class="btn">Enregistrer</button></p>`)}`, x);
+<div class="card"><h2>Vérification des moteurs de recherche</h2><p class="muted">Collez le code de vérification (ou la balise entière) donné par chaque outil : la balise correspondante est ajoutée à toutes les pages.</p><div class="grid2">${V.field("Google Search Console", `<input name="vGoogle" maxlength="200" value="${esc(c.verify.google)}" autocomplete="off">`)}${V.field("Bing Webmaster Tools", `<input name="vBing" maxlength="200" value="${esc(c.verify.bing)}" autocomplete="off">`)}${V.field("Yandex Webmaster", `<input name="vYandex" maxlength="200" value="${esc(c.verify.yandex)}" autocomplete="off">`)}${V.field("Pinterest", `<input name="vPinterest" maxlength="200" value="${esc(c.verify.pinterest)}" autocomplete="off">`)}</div></div><p><button class="btn">Enregistrer</button></p>`)}${indexNowCard(ctx)}`, x);
+  };
+
+  // IndexNow : signale à Bing, Yandex… les pages nouvelles, modifiées ou supprimées (voir lib/indexnow.mjs)
+  const indexNowCard = (ctx) => {
+    const c = getSeo(), site = getSite(), https = String(site.url).startsWith("https://"), envOff = process.env.INDEXNOW === "0", key = IN.getKey(DATA, false), st = IN.status(DATA), tracked = Object.keys(IN.readState(DATA)?.urls || {}).length;
+    const live = c.indexnow.enabled && https && !envOff;
+    const state = envOff ? '<span class="pill warn">Coupé par INDEXNOW=0</span> La variable <code>INDEXNOW=0</code> du fichier <code>.env</code> désactive IndexNow quel que soit ce réglage.' : !https ? '<span class="pill warn">Site en http</span> IndexNow demande une adresse en <code>https://</code> : renseignez-la dans Réglages → Général.' : c.indexnow.enabled ? '<span class="pill ok">Actif</span>' : '<span class="pill warn">Désactivé</span>';
+    const last = !st ? (tracked ? '<p class="muted">Aucun envoi pour le moment : les pages existantes sont mémorisées, seules les prochaines modifications seront signalées.</p>' : '<p class="muted">Aucun envoi pour le moment.</p>') : st.ok ? `<p>Dernier envoi : <strong>${esc(new Date(st.at).toLocaleString("fr-FR"))}</strong> — ${st.sent} adresse(s) acceptée(s).</p>` : `<p class="flash err" role="alert">Dernier envoi échoué (${esc(new Date(st.at).toLocaleString("fr-FR"))}) : ${st.code ? `réponse ${st.code}` : esc(st.error || "erreur réseau")}. ${st.sent ? `${st.sent} adresse(s) étaient déjà passées. ` : ""}Les adresses restantes seront retentées automatiquement.</p>`;
+    const act = (action, label, cls = "btn ghost sm", confirm = "", extra = "") => form(ctx, `indexnow/${action}`, `${extra}<button class="${cls}">${label}</button>`, "inl", confirm);
+    return `<div class="card"><h2>Indexation instantanée (IndexNow)</h2><p class="muted">À chaque publication, le site prévient Bing, Yandex, Seznam et Naver des pages nouvelles, modifiées ou supprimées, au lieu d'attendre leur prochain passage. <strong>Google n'utilise pas IndexNow</strong> ; pour lui, le plan du site et la Search Console restent la voie. Seules des adresses publiques du plan du site sont envoyées (jamais un brouillon ni un contenu en noindex) : l'adresse du site et la liste de ces pages sont transmises à <code>api.indexnow.org</code>.</p>
+<p>${state}</p>
+${form(ctx, "settings", `<input type="hidden" name="section" value="indexnow">${chk("indexnow", c.indexnow.enabled, "Signaler mes pages à IndexNow", "Décoché : plus aucun envoi, et le fichier clé n'est plus publié.")}<p><button class="btn">Enregistrer</button></p>`)}
+${key ? `<p class="muted">Clé : <code>${esc(key)}</code> — fichier public : <code>${esc(site.url)}/${esc(key)}.txt</code> ${DIST(`${key}.txt`) ? '<span class="pill ok">publié</span>' : '<span class="pill warn">pas encore publié</span>'}</p>` : ""}
+${last}${tracked ? `<p class="muted">${tracked} adresse(s) suivie(s).</p>` : ""}
+${live ? `<p class="row">${act("send", "Envoyer les modifications maintenant", "btn sm", "", '<input type="hidden" name="mode" value="changes">')}${act("send", "Tout renvoyer", "btn ghost sm", "Renvoyer toutes les adresses du plan du site à IndexNow ? À faire après une refonte, pas à chaque publication.", '<input type="hidden" name="mode" value="all">')}${act("check", "Vérifier le fichier clé")}${act("key", "Nouvelle clé", "btn ghost sm", "Créer une nouvelle clé ? L'ancienne ne sera plus publiée ; les moteurs la reprendront au prochain envoi.")}</p>` : ""}</div>`;
   };
 
   const geo = (ctx, x) => {
@@ -243,6 +259,23 @@ ${V.field("Présentation ajoutée en tête de llms.txt", `<textarea name="intro"
         saveRules(next); await audit(s.user.id, "seo_redirect_import", req, `${added} règle(s)`); await rebuild();
         return errors.length ? redirect(res, `/admin/seo/redirections?m=imp&e=${encodeURIComponent(`${added} importée(s). Ignorées : ${errors.join(" ; ")}`.slice(0, 200))}`) : back("redirections", "imp");
       }
+      if (sub === "settings" && f.section === "indexnow") {
+        const on = f.indexnow === "1"; saveSeo({ ...getSeo(), indexnow: { enabled: on } }); if (on) IN.getKey(DATA);
+        await audit(s.user.id, "seo_indexnow", req, on ? "on" : "off"); await rebuild(); return back("reglages", "inset");
+      }
+      if (sub === "indexnow/send") {
+        if (process.env.INDEXNOW === "0") throw new Error("IndexNow est coupé par INDEXNOW=0 dans le fichier .env.");
+        if (!getSeo().indexnow.enabled) throw new Error("Activez d'abord IndexNow.");
+        const r = await IN.submit({ siteUrl: getSite().url, dist: join(ROOT, "dist"), dir: DATA, mode: f.mode === "all" ? "all" : "changes" });
+        await audit(s.user.id, "seo_indexnow_send", req, `${f.mode === "all" ? "tout" : "modifications"} : ${r.sent} adresse(s)${r.ok ? "" : ` (${r.reason})`}`);
+        if (r.reason === "https") throw new Error("IndexNow demande un site en https:// : corrigez l'adresse du site dans Réglages → Général.");
+        if (r.reason === "sitemap") throw new Error("Plan du site introuvable : republiez d'abord le site.");
+        if (r.reason === "busy") throw new Error("Un envoi est déjà en cours, réessayez dans un instant.");
+        if (r.reason === "failed") throw new Error(`IndexNow a refusé l'envoi (${r.code ? `réponse ${r.code}` : r.error || "erreur réseau"}). ${r.sent} adresse(s) étaient déjà passées.`);
+        return back("reglages", r.sent ? "insent" : "innone");
+      }
+      if (sub === "indexnow/key") { IN.newKey(DATA); await audit(s.user.id, "seo_indexnow_key", req); await rebuild(); return back("reglages", "inkey"); }
+      if (sub === "indexnow/check") { const r = await IN.checkKey({ siteUrl: getSite().url, dir: DATA }); if (!r.ok) throw new Error(r.error); return back("reglages", "incheck"); }
       if (sub === "settings") {
         const c = getSeo(), geoSection = f.section === "geo";
         const next = geoSection
@@ -250,7 +283,7 @@ ${V.field("Présentation ajoutée en tête de llms.txt", `<textarea name="intro"
           : { ...c, titleTemplate: f.titleTemplate, sep: f.sep, homeTitle: f.homeTitle, homeDescription: f.homeDescription, noindex: { ...c.noindex, tags: f.noindex_tags === "1", archives: f.noindex_archives === "1", series: f.noindex_series === "1" }, social: { image: f.socialImage, twitter: f.twitter, profiles: f.profiles }, verify: { google: f.vGoogle, bing: f.vBing, yandex: f.vYandex, pinterest: f.vPinterest }, schema: { faq: f.faq === "1", defaultType: f.defaultType } };
         saveSeo(next); await audit(s.user.id, "seo_settings", req, geoSection ? "geo" : "general"); await rebuild(); return back(geoSection ? "geo" : "reglages", "saved");
       }
-    } catch (e) { return fail(sub.startsWith("404") ? "404" : sub.startsWith("redirections") ? "redirections" : sub === "contenus" ? "contenus" : sub === "settings" && f.section === "geo" ? "geo" : sub === "settings" ? "reglages" : "", e); }
+    } catch (e) { return fail(sub.startsWith("indexnow") || (sub === "settings" && f.section === "indexnow") ? "reglages" : sub.startsWith("404") ? "404" : sub.startsWith("redirections") ? "redirections" : sub === "contenus" ? "contenus" : sub === "settings" && f.section === "geo" ? "geo" : sub === "settings" ? "reglages" : "", e); }
     return redirect(res, "/admin/seo");
   }
   return { handle, panel };

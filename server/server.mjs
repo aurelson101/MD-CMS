@@ -30,7 +30,8 @@ import { createLangAdmin } from "./langadmin.mjs";
 import { createWpImport } from "./wpimport.mjs";
 import { createExtensions } from "./extensions.mjs";
 import { createSeoAdmin } from "./seoadmin.mjs";
-import { saveSeo, saveRules, checkRule } from "../lib/seo.mjs";
+import { saveSeo, saveRules, checkRule, getSeo } from "../lib/seo.mjs";
+import { submit as indexNowSubmit, getKey as indexNowKey } from "../lib/indexnow.mjs";
 import * as plugins from "../lib/plugins.mjs";
 import { createSecurityAdmin } from "./securityadmin.mjs";
 import { mapRequest, getSecurity, ipAllowed } from "./adminpath.mjs";
@@ -151,43 +152,20 @@ const badCsrf = (res, back = "/admin/posts") => send(res, 403, V.simplePage("Req
 // Régénérations : une seule à la fois, et plusieurs demandes reçues pendant une génération se partagent UNE seule génération suivante
 // (10 images envoyées d'affilée = 2 générations, pas 10). La suivante démarre après l'appel, elle inclut donc toujours ses modifications.
 const rebuild = coalesce(() => new Promise((resolve) =>
-  execFile(process.execPath, ["--no-warnings", join(ROOT, "build.mjs")], { cwd: ROOT, timeout: 120_000 }, (err, out, errOut) => { if (!err) cdnPurgeAfterBuild(); resolve({ ok: !err, out: (errOut || out || "").slice(0, 400) }); })));
+  execFile(process.execPath, ["--no-warnings", join(ROOT, "build.mjs")], { cwd: ROOT, timeout: 120_000 }, (err, out, errOut) => { if (!err) { cdnPurgeAfterBuild(); indexNowAfterBuild(); } resolve({ ok: !err, out: (errOut || out || "").slice(0, 400) }); })));
 let purgeTimer = null;
 function cdnPurgeAfterBuild() { try { if (!CACHE()) return; const c = getEdge(); if (c.cdn.provider === "none" || !c.cdn.purgeOnBuild) return; clearTimeout(purgeTimer); purgeTimer = setTimeout(() => cdnPurge(c).then((r) => { if (!r.ok) console.error("[cdn]", r.msg); }).catch(() => {}), 10_000); } catch { /* purge facultative */ } }
 
-// ---------- IndexNow : prévient Bing, Yandex & co. des pages nouvelles, modifiées ou supprimées ----------
-// Seules des adresses publiques du sitemap sont envoyées (jamais de brouillon). Désactivable : INDEXNOW=0 dans .env. Google n'utilise pas IndexNow.
-const indexNowKeyFile = join(DATA, "indexnow-key"), indexNowState = join(DATA, "indexnow-state.json");
-const indexNowKey = () => {
-  try { const k = readFileSync(indexNowKeyFile, "utf8").trim(); if (/^[a-f0-9]{32}$/.test(k)) return k; } catch { /* à créer */ }
-  const k = randomBytes(16).toString("hex");
-  writeFileSync(indexNowKeyFile, k + "\n", { mode: 0o600 });
-  return k;
-};
-let indexNowBusy = false;
+// ---------- IndexNow (plugin SEO & GEO, lib/indexnow.mjs) : prévient Bing, Yandex & co. des pages nouvelles, modifiées ou supprimées ----------
+// Seules des adresses publiques du sitemap sont envoyées (jamais de brouillon). Coupé si le plugin est désactivé, si le réglage est décoché ou si INDEXNOW=0 dans .env.
+const indexNowOn = () => process.env.INDEXNOW !== "0" && SITE_URL.startsWith("https://") && plugins.isActive("seo") && getSeo().indexnow.enabled;
 async function indexNow() {
-  if (process.env.INDEXNOW === "0" || !SITE_URL.startsWith("https://") || indexNowBusy) return;
-  indexNowBusy = true;
-  try {
-    const sm = readFileSync(join(ROOT, "dist", "sitemap.xml"), "utf8");
-    const cur = {};
-    for (const m of sm.matchAll(/<loc>([^<]+)<\/loc><lastmod>([^<]+)<\/lastmod>/g)) cur[m[1]] = m[2];
-    if (!Object.keys(cur).length) return;
-    let prev = null;
-    try { prev = JSON.parse(readFileSync(indexNowState, "utf8")); } catch { /* premier passage */ }
-    if (!prev) { writeFileSync(indexNowState, JSON.stringify(cur)); return; } // première fois : on mémorise l'existant sans rien envoyer
-    const changed = [...Object.keys(cur).filter((u) => prev[u] !== cur[u]), ...Object.keys(prev).filter((u) => !(u in cur))].slice(0, 100);
-    if (!changed.length) return;
-    const key = indexNowKey(), host = new URL(SITE_URL).host;
-    const r = await fetch("https://api.indexnow.org/indexnow", {
-      method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, signal: AbortSignal.timeout(10_000),
-      body: JSON.stringify({ host, key, keyLocation: `${SITE_URL}/${key}.txt`, urlList: changed }),
-    });
-    if (r.status === 200 || r.status === 202) { writeFileSync(indexNowState, JSON.stringify(cur)); console.log(`IndexNow : ${changed.length} adresse(s) signalée(s).`); }
-    else console.error("IndexNow : réponse", r.status);
-  } catch (e) { console.error("IndexNow :", String(e.message || e).slice(0, 120)); }
-  finally { indexNowBusy = false; }
+  if (!indexNowOn()) return;
+  try { const r = await indexNowSubmit({ siteUrl: SITE_URL, dist: join(ROOT, "dist"), dir: DATA }); if (r.sent) console.log(`IndexNow : ${r.sent} adresse(s) signalée(s).`); else if (r.reason === "failed") console.error("IndexNow : échec", r.code || r.error); }
+  catch (e) { console.error("IndexNow :", String(e.message || e).slice(0, 120)); }
 }
+let indexNowTimer = null;
+const indexNowAfterBuild = () => { if (!indexNowOn()) return; clearTimeout(indexNowTimer); indexNowTimer = setTimeout(indexNow, 20_000); indexNowTimer.unref?.(); };   // quelques secondes après une publication, sans attendre le passage régulier
 
 // ---------- Menu / réglages ----------
 const pageChoices = () => listItems("page").map((p) => ({ label: p.title, url: `/${p.slug}/` }));
@@ -2353,7 +2331,7 @@ async function healthAlerts() {
   if (alerted.size > 50) for (const k of alerted) if (!k.endsWith(day)) alerted.delete(k);
 }
 setTimeout(() => healthAlerts().catch(() => {}), 120_000).unref();
-if (SITE_URL.startsWith("https://")) { indexNowKey(); setTimeout(() => indexNow(), 60_000).unref(); setInterval(() => indexNow(), 10 * 60_000).unref(); } // couvre aussi les publications programmées
+if (SITE_URL.startsWith("https://")) { if (indexNowOn()) indexNowKey(DATA); setTimeout(() => indexNow(), 60_000).unref(); setInterval(() => indexNow(), 10 * 60_000).unref(); } // couvre aussi les publications programmées
 setInterval(() => healthAlerts().catch(() => {}), 6 * 3600_000).unref();
 // Publication programmée : dès qu'une échéance (date + heure de Paris) est franchie, le site est régénéré.
 const parisKey = () => `${todayParis()} ${timeParis()}`;

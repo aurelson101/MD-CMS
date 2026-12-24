@@ -804,7 +804,7 @@ const urls = [
   ...pages.map((p) => [`/${p.slug}/`, modOf("pages", p)]),
   ...(ALBUMS.length ? [["/albums/", today], ...ALBUMS.map((a) => [`/albums/${a.slug}/`, today])] : []),
 ];
-try { const k = readFileSync(join(DATA, "indexnow-key"), "utf8").trim(); if (/^[a-f0-9]{32}$/.test(k)) writeFileSync(join(OUT, `${k}.txt`), k); } catch { /* IndexNow non configuré */ }
+if (SEOON && SX.indexnow.enabled && process.env.INDEXNOW !== "0") try { const k = readFileSync(join(DATA, "indexnow-key"), "utf8").trim(); if (/^[a-f0-9]{32}$/.test(k)) writeFileSync(join(OUT, `${k}.txt`), k); } catch { /* IndexNow non configuré */ }   // plugin SEO & GEO : fichier clé publié seulement si IndexNow est actif
 writeFileSync(join(OUT, "sitemap.xml"), `<?xml version="1.0" encoding="utf-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${urls.filter(([u]) => !NOIDX.has(u)).map(([u, d]) => { const p = posts.find((x) => `/${x.slug}/` === u), img = p && hasMedia(p.image) ? `<image:image><image:loc>${SITE.url}/media/${p.image}</image:loc></image:image>` : ""; const m = u.match(/^\/(?:([a-z]{2,3}(?:-[a-z]{2,4})?)\/)?([a-z0-9-]+)\/$/), all = m ? alternates(m[2]) : [], alt = all.some((y) => y.path === u) ? all : [], x = alt.length ? alt.map((a) => `<xhtml:link rel="alternate" hreflang="${a.lang}" href="${SITE.url}${a.path}"/>`).join("") + `<xhtml:link rel="alternate" hreflang="x-default" href="${SITE.url}/${m[2]}/"/>` : ""; return `<url><loc>${SITE.url}${u}</loc><lastmod>${d}</lastmod>${x}${img}</url>`; }).join("\n")}

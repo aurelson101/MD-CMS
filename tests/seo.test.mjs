@@ -248,6 +248,17 @@ test("Génération : titre et description de partage, balises de vérification, 
   assert.doesNotMatch(dist("index.html"), /google-site-verification|sameAs/); setPlugin(true); rmSync(join(copy, "posts", "d.md")); build();
 });
 
+test("Génération IndexNow : le fichier clé est publié seulement si le plugin est actif, le réglage coché et INDEXNOW différent de 0", () => {
+  const key = "0123456789abcdef0123456789abcdef", keyFile = join(copy, "dist", `${key}.txt`), cfgFile = join(copy, "config", "seo.json"), cfg = JSON.parse(readFileSync(cfgFile, "utf8"));
+  mkdirSync(join(copy, "data"), { recursive: true }); writeFileSync(join(copy, "data", "indexnow-key"), `${key}\n`);
+  try {
+    build(); assert.equal(readFileSync(keyFile, "utf8"), key, "actif par défaut : le fichier clé contient la clé");
+    writeFileSync(cfgFile, JSON.stringify({ ...cfg, indexnow: { enabled: false } })); build(); assert.ok(!existsSync(keyFile), "réglage décoché : plus de fichier clé");
+    writeFileSync(cfgFile, JSON.stringify({ ...cfg, indexnow: { enabled: true } })); setPlugin(false); build(); assert.ok(!existsSync(keyFile), "plugin désactivé : plus de fichier clé"); setPlugin(true);
+    const off = spawnSync(process.execPath, ["--no-warnings", join(copy, "build.mjs")], { cwd: copy, env: { ...env, INDEXNOW: "0" }, encoding: "utf8" }); assert.equal(off.status, 0, off.stderr); assert.ok(!existsSync(keyFile), "INDEXNOW=0 : plus de fichier clé");
+  } finally { writeFileSync(cfgFile, JSON.stringify(cfg)); rmSync(join(copy, "data", "indexnow-key"), { force: true }); setPlugin(true); build(); }
+});
+
 test("Génération : redirections (301, 302, 410, préfixe) en pages, en nginx et en .htaccess ; page existante jamais écrasée ; cible absente ignorée ; plugin désactivé = comportement d'origine", () => {
   writeFileSync(join(copy, "config", "seo-redirects.json"), JSON.stringify({ list: [
     { from: "/2020/vieil-article/", to: "/a/", code: 301, kind: "exact" }, { from: "/temporaire/", to: "/c/", code: 302, kind: "exact" }, { from: "/supprime/", to: "", code: 410, kind: "exact" },
@@ -349,6 +360,15 @@ test("Administration : plugin actif par défaut, éditeur avec panneau SEO, anal
   r = await admin("/admin/seo/404/restore", form({ path: "/déjà/" })); nf = await (await admin("/admin/seo/404")).text(); assert.doesNotMatch(nf, /Ignorées \(/);
   assert.equal((await admin("/admin/seo/404/redirect", { method: "POST", body: "_csrf=faux&from=/sans-jeton/&to=/mon-guide/", headers: { "content-type": "application/x-www-form-urlencoded", "x-csrf": "faux" } })).status, 403);
   assert.ok(!JSON.parse(readFileSync(join(copy, "config", "seo-redirects.json"), "utf8")).list.some((x) => x.from === "/sans-jeton/"), "sans jeton CSRF : aucune règle créée");
+  // IndexNow : carte dans les réglages, réglage enregistré, site en http (essai) : aucun envoi possible, actions protégées
+  html = await (await admin("/admin/seo/reglages")).text(); assert.match(html, /Indexation instantanée \(IndexNow\)/); assert.match(html, /Site en http/); assert.doesNotMatch(html, /Envoyer les modifications maintenant/, "pas d'envoi possible sans https");
+  r = await admin("/admin/seo/settings", form({ section: "indexnow" })); assert.equal(r.status, 303); assert.equal(JSON.parse(readFileSync(join(copy, "config", "seo.json"), "utf8")).indexnow.enabled, false, "case décochée = désactivé");
+  assert.match(await (await admin("/admin/seo/reglages")).text(), /<span class="pill warn">(Désactivé|Site en http)<\/span>/);
+  r = await admin("/admin/seo/settings", form({ section: "indexnow", indexnow: "1" })); assert.equal(JSON.parse(readFileSync(join(copy, "config", "seo.json"), "utf8")).indexnow.enabled, true); assert.match(readFileSync(join(copy, "data", "indexnow-key"), "utf8").trim(), /^[a-f0-9]{32}$/, "la clé est créée à l'activation");
+  r = await admin("/admin/seo/indexnow/send", form({ mode: "changes" })); assert.equal(r.status, 303); assert.match(decodeURIComponent(r.headers.get("location")), /e=.*https/, "site en http : explication, aucun envoi");
+  r = await admin("/admin/seo/indexnow/key", form({})); assert.equal(r.status, 303); const k2 = readFileSync(join(copy, "data", "indexnow-key"), "utf8").trim(); assert.match(k2, /^[a-f0-9]{32}$/);
+  assert.equal((await editor("/admin/seo/indexnow/send", form({ mode: "all" }))).status, 403, "réservé à l'administrateur");
+  assert.equal((await admin("/admin/seo/indexnow/key", { method: "POST", body: "_csrf=faux", headers: { "content-type": "application/x-www-form-urlencoded", "x-csrf": "faux" } })).status, 403); assert.equal(readFileSync(join(copy, "data", "indexnow-key"), "utf8").trim(), k2, "CSRF invalide : clé inchangée");
   // Export / import du site : réglages et redirections suivent, revalidés (une règle piégée est écartée)
   const zipBuf = Buffer.from(await (await admin("/admin/transfer/export")).arrayBuffer()); const { readZip } = await import("../server/zip.mjs");
   const names = readZip(zipBuf).map((e) => e.name); assert.ok(names.includes("config/seo-redirects.json"), names.join(","));

@@ -36,6 +36,17 @@ Les champs sont enregistrés dans le front matter (`seo_title`, `seo_description
 
 Un contenu en `noindex` est retiré du plan du site, de `llms.txt`, de `llms-full.txt` et des versions Markdown.
 
+## IndexNow (Bing, Yandex, Seznam, Naver)
+
+À chaque publication, le site peut prévenir ces moteurs des pages nouvelles, modifiées ou supprimées, au lieu d'attendre leur prochain passage. **Google n'utilise pas IndexNow** : pour lui, le plan du site et la Search Console restent la voie.
+
+- **Réglages → Indexation instantanée (IndexNow)** : case à cocher (actif par défaut, comme avant le plugin), clé, état du dernier envoi et nombre d'adresses suivies.
+- **Ce qui est envoyé** : l'adresse du site et la liste des pages **publiques du plan du site** qui ont changé, à `api.indexnow.org`. Jamais un brouillon, un lien de relecture ni un contenu en `noindex`. Les adresses d'un autre domaine sont écartées.
+- **Quand** : une vingtaine de secondes après chaque génération du site, puis toutes les 10 minutes pour rattraper une publication programmée. Les envois se font par lots de 1 000 adresses ; si un lot est refusé, seules les adresses non signalées sont retentées.
+- **Première activation** : les pages existantes sont mémorisées sans rien envoyer ; seules les modifications suivantes partent. **Tout renvoyer** force l'envoi de tout le plan du site (utile après une refonte).
+- **Clé** : 32 caractères dans `data/indexnow-key`, publiée sous `/<clé>.txt` à la racine du site (les moteurs la lisent pour vérifier que le site vous appartient). **Vérifier le fichier clé** contrôle qu'elle répond correctement ; **Nouvelle clé** en crée une autre.
+- **Coupures** : plugin désactivé, case décochée ou `INDEXNOW=0` dans `.env` : plus aucun envoi et plus de fichier clé publié. IndexNow demande un site en `https://`.
+
 ## Redirections
 
 Codes pris en charge : **301** et **308** (définitives), **302** et **307** (temporaires), **410** (supprimé). Portée : une adresse, ou « tout ce qui commence ainsi ».

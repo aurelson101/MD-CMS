@@ -46,7 +46,7 @@ La mise en place et la restauration sont décrites dans [CACHE-BACKUP.md](CACHE-
 | Variable | Rôle |
 | --- | --- |
 | `MISTRAL_API_KEY`, `MISTRAL_MODEL` | Traduction anglaise assistée depuis l'éditeur. |
-| `INDEXNOW` | `0` désactive la notification IndexNow à la publication. |
+| `INDEXNOW` | `0` désactive la notification IndexNow, quel que soit le réglage de **Référencement → Réglages**. |
 | `STATS_LOG` | Journal d'accès nginx lu pour les statistiques. |
 | `AFFILIATE_*`, `AMAZON_*` | Moteur d'affiliation, désactivé par défaut (voir [AFFILIATE.md](AFFILIATE.md)). |
 
