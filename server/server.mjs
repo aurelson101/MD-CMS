@@ -33,6 +33,7 @@ import { createSeoAdmin } from "./seoadmin.mjs";
 import { saveSeo, saveRules, checkRule, getSeo } from "../lib/seo.mjs";
 import { submit as indexNowSubmit, getKey as indexNowKey } from "../lib/indexnow.mjs";
 import * as plugins from "../lib/plugins.mjs";
+import * as XP from "../lib/extplugins.mjs";
 import { createSecurityAdmin } from "./securityadmin.mjs";
 import { mapRequest, getSecurity, ipAllowed } from "./adminpath.mjs";
 import { createStatic } from "./static.mjs";
@@ -144,7 +145,7 @@ async function gate(req, res, stage = "ok", { mustChangeOk = false } = {}) {
 }
 const csrfOk = (req, s, f) => A.safeEqual(req.headers["x-csrf"] || f?._csrf || "", s.csrf);
 const canArea = (user, area) => V.canArea(user, area);
-const ctxOf = async (s) => ({ user: s.user, csrf: s.csrf, pending: (await db.prepare("SELECT COUNT(*) n FROM comments WHERE status = 'pending'").get()).n });
+const ctxOf = async (s) => (ext.syncMenus(), { user: s.user, csrf: s.csrf, pending: (await db.prepare("SELECT COUNT(*) n FROM comments WHERE status = 'pending'").get()).n });
 const msgOf = (req) => { const m = new URL(req.url, "http://x").searchParams.get("m"); return V.MESSAGES[m] ? m : undefined; };
 const badCsrf = (res, back = "/admin/posts") => send(res, 403, V.simplePage("Requête invalide", "Jeton CSRF invalide.", [back, "Retour"]));
 
@@ -528,6 +529,7 @@ async function handleContent(req, res, kind, slug, action) {
       const scheduled = kind === "post" && !data.draft && isFuture(data.date, data.time);
       await audit(s.user.id, `${kind}_${data.draft ? "draft_saved" : scheduled ? "scheduled" : "published"}`, req, saved);
       await rebuild();
+      if (!data.draft && !scheduled) XP.emit("content.published", { kind, slug: saved, title: String(data.title || "").slice(0, 200), url: `${SITE_URL}/${saved}/`, date: String(data.date || "") });   // plugins tiers qui l'ont demandé (permission « events »)
       return redirect(res, `/admin/${kind}s/${saved}?m=${data.draft ? "draft" : scheduled ? "scheduled" : "saved"}`);
     } catch (e) {
       return send(res, 400, V.editPage(ctx, kind, { ...blank, ...data, tags: String(f.tags || "").split(",").map((t) => t.trim()).filter(Boolean) }, f.isNew === "1", e.message, allTags(), await extraOf(blank)));
@@ -1435,7 +1437,7 @@ const secAdmin = createSecurityAdmin({ V, send, redirect, gate, ctxOf, csrfOk, b
 const langAdmin = createLangAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, rebuild });
 const seoAdmin = createSeoAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, json, audit, rebuild, saveSeoFields });
 const wpImport = createWpImport({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, json, audit, rebuild, db, sniff });
-const ext = createExtensions({ V, send, redirect, gate, ctxOf, csrfOk, readBody, json, audit, rebuild });
+const ext = createExtensions({ V, send, redirect, gate, ctxOf, csrfOk, readBody, json, audit, rebuild, publishedPosts: () => listItems("post").filter((x) => !x.draft && !x.scheduled).map((x) => ({ slug: x.slug, title: x.title, url: `${SITE_URL}/${x.slug}/`, date: x.date, tags: x.tags, description: x.description })) });
 ext.syncMenus();                                    // le menu reflète les plugins actifs
 const WP = "wordpress-import";                      // plugin livré : désactivé tant que l'administrateur ne l'active pas
 const wafAdmin = createWafAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, clientIp });
@@ -2026,6 +2028,7 @@ async function handleTransfer(req, res, sub) {
   }
   // Export WordPress (XML) : même route, qui accepte déjà les gros corps côté nginx ; analyse et options dans /admin/migration
   if (req.headers["x-source"] === "theme") return ext.uploadTheme(req, res, s);
+  if (req.headers["x-source"] === "plugin") return ext.uploadPlugin(req, res, s);
   if (req.headers["x-source"] === "wordpress") return plugins.isActive(WP) ? wpImport.upload(req, res, s) : json(res, 403, { error: "Plugin Import WordPress désactivé : activez-le dans Extensions." });
   // Import : le fichier ZIP est le corps de la requête ; options dans les en-têtes
   if (!csrfOk(req, s, null)) return json(res, 403, { error: "csrf" });
@@ -2229,6 +2232,7 @@ async function route(req, res) {
   if (path === "/admin/langues" || path.startsWith("/admin/langues/")) return langAdmin(req, res, path);
   if (path === "/admin/extensions" || path === "/admin/themes" || path.startsWith("/admin/extensions/") || path.startsWith("/admin/themes/")) return ext.handle(req, res, path);
   if (path === "/admin/seo" || path.startsWith("/admin/seo/")) return seoAdmin.handle(req, res, path);
+  if (path.startsWith("/admin/ext/")) return ext.handleExt(req, res, path);   // pages des plugins tiers actifs
   if (path === "/admin/migration" || path.startsWith("/admin/migration/")) {
     if (!plugins.isActive(WP)) { const s = await gate(req, res); if (!s) return; return send(res, 404, V.simplePage("Plugin désactivé", "L'import WordPress est un plugin livré avec MD-CMS, désactivé par défaut. Activez-le dans Extensions.", ["/admin/extensions", "Extensions"])); }
     return wpImport.handle(req, res, path);

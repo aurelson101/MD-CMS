@@ -6,17 +6,18 @@ import { readFileSync, existsSync, statSync, readdirSync, rmSync, renameSync, mk
 import { join, sep, extname } from "node:path";
 import { execFile } from "node:child_process";
 import { ROOT, DATA } from "../lib/config.mjs";
-import { esc } from "../lib/markdown.mjs";
+import { esc, markdown } from "../lib/markdown.mjs";
+import * as XP from "../lib/extplugins.mjs";
 import { listPlugins, findPlugin, setActive, isActive, activeMenus } from "../lib/plugins.mjs";
 import { listThemes, loadTheme, themeFiles, setActiveTheme, installTheme, removeTheme, validatePackage, activeThemeId } from "../lib/themes.mjs";
 import { THEME_ID } from "../lib/theme.mjs";
-import { provideMenu } from "./menu.mjs";
+import { provideMenu, ICONS } from "./menu.mjs";
 import { readZip, writeZip } from "./zip.mjs";
 
 const CORE = [["waf", "Pare-feu (WAF)", "Règles nginx, détection et blocage"], ["langues", "Langues", "Traductions et interface multilingue"]];
 
 // À appeler au démarrage et après chaque (dés)activation : le menu reflète les plugins actifs
-export const syncMenus = () => provideMenu(activeMenus());
+export const syncMenus = () => provideMenu([...activeMenus(), ...XP.extMenus().filter((m) => m.icon in ICONS)]);   // plugins livrés actifs + plugins tiers actifs
 
 // Aperçu d'un thème : le site est généré avec ce thème dans data/theme-preview/<id>/ (build.mjs en mode PREVIEW_OUT), sans toucher au site publié, puis servi sous
 // /admin/themes/preview/<id>/. Réponses : chemins confinés au dossier, CSP sans script en ligne (seuls les scripts du site, livrés avec MD-CMS), jamais mis en cache.
@@ -48,17 +49,31 @@ const buildPreview = (id) => new Promise((resolve, reject) => {
 export const removePreview = (id) => { if (THEME_ID.test(String(id))) rmSync(join(PREVIEW_DIR(), id), { recursive: true, force: true }); };
 
 export function createExtensions(D) {
-  const { V, send, redirect, gate, ctxOf, csrfOk, readBody, json, audit, rebuild } = D;
+  const { V, send, redirect, gate, ctxOf, csrfOk, readBody, json, audit, rebuild, publishedPosts = () => [] } = D;
   const flash = (x) => `${x.ok ? `<p class="flash ok" role="status">${esc(x.ok)}</p>` : ""}${x.err ? `<p class="flash err" role="alert">${esc(x.err)}</p>` : ""}`;
   const post = (ctx, action, fields, label, cls = "btn ghost sm", confirm = "") => `<form method="post" action="${action}" class="inl"${confirm ? ` data-confirm="${esc(confirm)}"` : ""}>${V.csrfField(ctx.csrf)}${Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("")}<button class="${cls}">${label}</button></form>`;
 
+  // Plugins tiers (dossier plugins/ ou archive importée) : voir lib/extplugins.mjs
+  const permList = (perms) => (perms.length ? `<ul>${perms.map((k) => `<li>${esc(XP.PERMISSIONS[k] || k)}</li>`).join("")}</ul>` : "<p class=\"muted\">Aucune permission : ce plugin ne reçoit aucune donnée du blog.</p>");
+  const thirdParty = (ctx) => {
+    const iso = XP.isolation(), items = XP.list(), lr = (id) => XP.lastRun.get(id);
+    const card = (p) => p.broken
+      ? `<li class="plugin"><div class="plug-head"><strong>${esc(p.name)}</strong> <span class="pill bad">Invalide</span> <span class="muted">${p.uploaded ? "importé" : "dossier plugins/"}</span></div><p class="flash err">${esc(p.broken)}</p><p class="row">${p.uploaded ? post(ctx, "/admin/extensions/plugin-delete", { id: p.id }, "Supprimer", "btn bad sm", `Supprimer le dossier ${p.name} ?`) : `<span class="muted">Corrigez ou supprimez le dossier <code>plugins/${esc(p.id)}</code> à la main.</span>`}</p></li>`
+      : `<li class="plugin${p.active ? " on" : ""}"><div class="plug-head"><strong>${esc(p.name)}</strong> <span class="muted">v${esc(p.version)}${p.author ? ` · ${esc(p.author)}` : ""}</span> <span class="pill ${p.active ? "ok" : p.suspended ? "bad" : "warn"}">${p.active ? "Actif" : p.suspended ? "Suspendu" : "Inactif"}</span> <span class="muted">${p.uploaded ? "importé" : "dossier plugins/"}</span></div>
+${p.suspended ? '<p class="flash err" role="alert">Les fichiers ont changé depuis l\'activation : le plugin est suspendu. Relisez-les, puis réactivez-le.</p>' : ""}<p>${esc(p.description)}</p><details${p.active ? "" : " open"}><summary>Permissions demandées</summary>${permList(p.permissions)}</details>
+${p.active && lr(p.id) && !lr(p.id).ok ? `<p class="flash err">Dernier appel en échec : ${esc(lr(p.id).error)}</p>` : ""}<p class="row">${p.active ? post(ctx, "/admin/extensions/plugin-deactivate", { id: p.id }, "Désactiver", "btn ghost sm") : post(ctx, "/admin/extensions/plugin-activate", { id: p.id }, p.suspended ? "Réactiver" : "Activer", "btn sm", `Activer « ${p.name} » ? Ce plugin est du code tiers. Il s'exécutera isolé, avec seulement ces droits : ${p.permissions.map((k) => XP.PERMISSIONS[k]).join(" ; ") || "aucun"}. Ses fichiers (${p.files}) sont figés : toute modification le suspendra.`)}${p.active && p.permissions.includes("admin-page") ? `<a class="btn ghost sm" href="/admin/ext/${esc(p.id)}">Ouvrir</a>` : ""}${!p.active && p.uploaded ? post(ctx, "/admin/extensions/plugin-delete", { id: p.id }, "Supprimer", "btn bad sm", `Supprimer le plugin ${p.name} ?`) : ""}</p></li>`;
+    return `<div class="card"><h2>Plugins tiers</h2><p class="muted">Déposez un dossier dans <code>plugins/</code> (avec <code>plugin.json</code> et <code>index.mjs</code>) ou importez une archive .zip : le plugin apparaît ici, <strong>inactif</strong>. L'activation fige ses fichiers et l'exécute <strong>dans un processus isolé</strong> : il ne peut lire que son dossier, rien écrire, rien lancer, et ne voit ni la base de données, ni les secrets, ni les sauvegardes. Il ne reçoit que les données de ses permissions.</p>
+${iso.available ? "" : '<p class="flash err" role="alert">Ce Node ne propose pas le modèle de permissions : les plugins tiers ne peuvent pas être activés.</p>'}${iso.available && !iso.network ? '<p class="flash" role="status"><strong>Réseau non verrouillé :</strong> cette version de Node ne permet pas d\'interdire l\'accès réseau à un plugin. Une permission de lecture donne donc des données qu\'il pourrait envoyer ailleurs : n\'activez que du code que vous avez relu.</p>' : ""}
+${items.length ? `<ul class="plugins">${items.map(card).join("")}</ul>` : '<p class="muted">Aucun plugin tiers installé.</p>'}
+<form id="plugin-form" class="stack"><label>Archive du plugin (.zip)<input type="file" id="plugin-file" accept=".zip,application/zip"></label><p><button class="btn" id="plugin-go" type="submit">Importer le plugin</button></p></form><div id="plugin-out" hidden aria-live="polite"></div>
+<p class="muted">Format et exemples : <a href="https://github.com/aurelson101/MD-CMS/blob/main/docs/EXTENSIONS.md">docs/EXTENSIONS.md</a>.</p></div>`;
+  };
   const extensionsPage = (ctx, x = {}) => V.layout("Extensions", `<div class="bar"><h1>Extensions</h1></div>${flash(x)}
 <div class="card"><h2>Plugins</h2><p class="muted">Les plugins ajoutent des fonctions à MD-CMS. Ils sont livrés avec le logiciel et ne chargent rien d'extérieur : la plupart sont actifs par défaut, l'import WordPress est à activer quand vous en avez besoin.</p>
 <ul class="plugins">${listPlugins().map((p) => `<li class="plugin${p.active ? " on" : ""}"><div class="plug-head"><strong>${esc(p.name)}</strong> <span class="muted">v${esc(p.version)} · ${esc(p.author)}</span> <span class="pill ${p.active ? "ok" : "warn"}">${p.active ? "Actif" : "Inactif"}</span></div>
 <p>${esc(p.description)}</p><details><summary>Ce que fait ce plugin</summary><ul>${p.does.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></details>
 <p class="row">${post(ctx, "/admin/extensions/toggle", { id: p.id, active: p.active ? "0" : "1" }, p.active ? "Désactiver" : "Activer", p.active ? "btn ghost sm" : "btn sm", p.active ? p.offConfirm || "" : "")}${p.active ? `<a class="btn ghost sm" href="/admin/${esc(p.area)}">Ouvrir</a>` : ""}${p.docs ? `<span class="muted">Documentation : <code>${esc(p.docs)}</code></span>` : ""}</p></li>`).join("")}</ul></div>
-<div class="card"><h2>Importer un plugin</h2><p class="muted">L'import de plugins tiers est <strong>désactivé</strong>. Un plugin est du code qui s'exécute avec les droits du serveur : il pourrait lire la base de données, les secrets et les sauvegardes. Tant qu'il n'existe pas de format signé et isolé, seuls les plugins livrés avec MD-CMS peuvent être activés. <a href="https://github.com/aurelson101/MD-CMS/blob/main/docs/EXTENSIONS.md">Pourquoi, et comment cela évoluera</a>.</p>
-<p><button class="btn" disabled aria-disabled="true">Importer un plugin (bientôt)</button></p></div>
+${thirdParty(ctx)}
 <div class="card"><h2>Modules du cœur</h2><p class="muted">Séparés du reste du code mais toujours présents : ils ne se désactivent pas ici.</p>
 <ul class="stack">${CORE.map(([a, l, d]) => `<li><a href="/admin/${a}">${esc(l)}</a> <span class="muted">— ${esc(d)}</span></li>`).join("")}</ul></div>`, { ...ctx, active: "extensions" });
 
@@ -66,7 +81,7 @@ export function createExtensions(D) {
 <div class="card"><h2>Thèmes installés</h2><p class="muted">Un thème change l'apparence et la structure des pages de votre site. Les couleurs, le logo et l'en-tête se règlent dans <a href="/admin/settings">Réglages</a>, les colonnes latérales dans <a href="/admin/widgets">Widgets</a>.</p>
 <ul class="themes">${listThemes().map((t) => `<li class="theme${t.active ? " on" : ""}">${t.screenshot ? `<img class="shot" src="/admin/themes/shot/${esc(t.id)}" alt="Aperçu du thème ${esc(t.name)}" loading="lazy" width="240" height="150">` : `<div class="shot none" aria-hidden="true">${esc(t.name.slice(0, 2))}</div>`}
 <div><strong>${esc(t.name)}</strong> <span class="muted">v${esc(t.version)}${t.author ? ` · ${esc(t.author)}` : ""}</span> ${t.active ? '<span class="pill ok">Actif</span>' : ""}${t.builtin ? ' <span class="pill">Livré</span>' : ""}
-${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p>${esc(t.description || "")}</p><p class="muted">${[t.hasLayout ? "gabarit de page" : "", t.hasCss ? "feuille de style" : ""].filter(Boolean).join(" · ") || "—"}</p>`}
+${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}${t.builtin ? ` — dossier <code>themes/${esc(t.id)}</code> : corrigez-le ou supprimez-le à la main.` : ""}</p>` : `<p>${esc(t.description || "")}</p><p class="muted">${[t.hasLayout ? "gabarit de page" : "", t.hasCss ? "feuille de style" : ""].filter(Boolean).join(" · ") || "—"}</p>`}
 <p class="row">${t.active || t.broken ? "" : post(ctx, "/admin/themes/preview", { id: t.id }, "Prévisualiser", "btn ghost sm")}${t.broken ? "" : `<a class="btn ghost sm" href="/admin/themes/export/${esc(t.id)}" download>Exporter (.zip)</a>`}${t.active || t.broken ? "" : post(ctx, "/admin/themes/activate", { id: t.id }, "Activer", "btn sm", "Activer ce thème ? Le site sera régénéré avec ce thème.")}${t.builtin || t.active ? "" : post(ctx, "/admin/themes/delete", { id: t.id }, "Supprimer", "btn bad sm", `Supprimer le thème ${t.name} ?`)}</p></div></li>`).join("")}</ul></div>
 <div class="card"><h2>Importer un thème</h2><p class="muted">Archive <code>.zip</code> (8 Mo maximum) contenant <code>theme.json</code> et au moins un <code>layout.html</code> (gabarit de page) ou un <code>style.css</code>, plus des images et polices dans <code>assets/</code>. Un thème est de la <strong>donnée</strong>, pas du code : pas de script, pas de ressource externe, gabarit limité à des balises autorisées. Il est vérifié à l'import et installé <strong>inactif</strong> : l'activer est un second geste. Format et exemple : <code>docs/THEMES.md</code>.</p>
 <form id="theme-form" class="stack"><label>Archive du thème<input type="file" id="theme-file" accept=".zip,application/zip"></label><p><button class="btn" id="theme-go" type="submit">Importer le thème</button></p></form><div id="theme-out" hidden aria-live="polite"></div></div>`, { ...ctx, active: "themes" });
@@ -120,6 +135,12 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p
         if (["seo", "monetisation", "cache"].includes(p.id)) await rebuild();                                  // le site change (balisage, redirections, fichiers pour les IA)
         await audit(s.user.id, on ? "plugin_on" : "plugin_off", req, p.id); return back(res, "/admin/extensions", on ? "plugin-on" : "plugin-off");
       }
+      if (area === "extensions" && (sub === "plugin-activate" || sub === "plugin-deactivate" || sub === "plugin-delete")) {
+        const id = String(f.id || ""); if (!XP.PLUGIN_ID.test(id)) throw new Error("Identifiant de plugin invalide.");
+        if (sub === "plugin-activate") XP.activate(id); else if (sub === "plugin-deactivate") XP.deactivate(id); else XP.remove(id);
+        syncMenus(); await audit(s.user.id, { "plugin-activate": "plugin_ext_on", "plugin-deactivate": "plugin_ext_off", "plugin-delete": "plugin_ext_delete" }[sub], req, id);
+        return back(res, "/admin/extensions", sub === "plugin-activate" ? "plugin-on" : sub === "plugin-deactivate" ? "plugin-off" : "plugin-del");
+      }
       if (area === "themes" && sub === "activate") {
         const id = String(f.id); setActiveTheme(id);
         await audit(s.user.id, "theme_activate", req, id); await rebuild(); return back(res, "/admin/themes", "theme-on");
@@ -131,6 +152,41 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p
       if (area === "themes" && sub === "delete") { const id = String(f.id); removeTheme(id); removePreview(id); await audit(s.user.id, "theme_delete", req, id); return back(res, "/admin/themes", "theme-del"); }
     } catch (e) { return redirect(res, `/admin/${area}?e=${encodeURIComponent(String(e.message).slice(0, 180))}`); }
     return redirect(res, `/admin/${area}`);
+  }
+
+  // Page d'un plugin tiers actif dans l'administration (/admin/ext/<id>) : texte Markdown fourni par le plugin, rendu par NOTRE moteur (aucun HTML du plugin n'est repris tel quel)
+  async function handleExt(req, res, path) {
+    const s = await gate(req, res); if (!s) return;
+    const m = path.match(/^\/admin\/ext\/([a-z][a-z0-9-]{1,20})(\/settings)?\/?$/);
+    const p = m && XP.find(m[1]);
+    if (!p || p.broken || !p.active) return send(res, 404, V.simplePage("Plugin inactif", "Ce plugin n'est pas installé ou pas activé.", ["/admin/extensions", "Extensions"]));
+    if (s.user.role !== "admin") return send(res, 403, V.simplePage("Accès refusé", "Les plugins sont réservés à l'administrateur.", ["/admin/dashboard", "Retour"]));
+    const ctx = await ctxOf(s), q = new URL(req.url, "http://x").searchParams;
+    if (m[2]) {
+      if (req.method !== "POST") return redirect(res, `/admin/ext/${p.id}`);
+      const f = Object.fromEntries(new URLSearchParams((await readBody(req, 20_000)).toString("utf8")).entries());
+      if (!csrfOk(req, s, f)) return send(res, 403, V.simplePage("Requête invalide", "Jeton CSRF invalide.", [`/admin/ext/${p.id}`, "Retour"]));
+      XP.saveSettings(p.id, f); await audit(s.user.id, "plugin_ext_settings", req, p.id); return redirect(res, `/admin/ext/${p.id}?saved=1`);
+    }
+    let body = "", title = p.name;
+    if (p.permissions.includes("admin-page")) {
+      const r = await XP.run(p.id, "admin.page", { query: Object.fromEntries([...q.entries()].slice(0, 10).map(([k, v]) => [k.slice(0, 40), v.slice(0, 200)])), ...(p.permissions.includes("read-content") ? { posts: publishedPosts().slice(0, 500) } : {}) });
+      const out = r.ok && r.result && typeof r.result === "object" ? r.result : null;
+      body = out && typeof out.markdown === "string" ? `<div class="card prose">${markdown(out.markdown.slice(0, 100_000))}</div>` : `<p class="flash err" role="alert">Le plugin n'a pas pu afficher sa page : ${esc(r.ok ? "réponse sans texte (attendu : { title, markdown })" : r.error)}</p>`;
+      if (out && typeof out.title === "string" && out.title.trim()) title = out.title.trim().slice(0, 80);
+    }
+    const set = p.settings.length ? `<div class="card"><h2>Réglages</h2><form method="post" action="/admin/ext/${esc(p.id)}/settings" class="stack">${V.csrfField(ctx.csrf)}${p.settings.map((st) => { const v = XP.settingsOf(p)[st.key]; return st.type === "bool" ? `<label class="chk"><input type="checkbox" name="${esc(st.key)}" value="1"${v ? " checked" : ""}> <span>${esc(st.label)}</span></label>` : V.field(esc(st.label), `<input name="${esc(st.key)}" type="${st.type === "number" ? "number" : "text"}" maxlength="200" value="${esc(v)}">`); }).join("")}<p><button class="btn">Enregistrer</button></p></form></div>` : "";
+    return send(res, 200, V.layout(esc(title), `<div class="bar"><h1>${esc(title)}</h1></div>${q.get("saved") ? '<p class="flash ok" role="status">Réglages enregistrés.</p>' : ""}${body}${set}<p class="muted">Plugin tiers « ${esc(p.name)} » v${esc(p.version)} : exécuté isolé, sans accès à la base ni aux secrets.</p>`, { ...ctx, active: `ext-${p.id}` }));
+  }
+  // Envoi d'une archive de plugin tiers : mêmes limites que les thèmes ; le plugin est installé INACTIF
+  async function uploadPlugin(req, res, s) {
+    if (!csrfOk(req, s, null)) return json(res, 403, { error: "csrf" });
+    let buf; try { buf = await readBody(req, 4 * 1024 * 1024); } catch (e) { return json(res, e.status || 400, { error: "Archive trop volumineuse (4 Mo maximum)." }); }
+    try {
+      const r = XP.install(readZip(buf, { maxEntries: 200, maxEntry: 1_600_000, maxTotal: 3_000_000 }).map((e) => ({ name: e.name, data: e.read() })));
+      syncMenus(); await audit(s.user.id, "plugin_ext_import", req, `${r.id}${r.replaced ? " (remplacé)" : ""}`);
+      return json(res, 200, { ok: true, id: r.id, name: r.name, replaced: r.replaced });
+    } catch (e) { return json(res, 400, { error: String(e.message).slice(0, 300) }); }
   }
 
   // Envoi d'une archive de thème : même route que les autres imports (/admin/transfer/import), qui accepte déjà les gros corps côté nginx
@@ -148,5 +204,5 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p
       return json(res, 200, { ok: true, id: r.id, name: pkg.manifest.name, replaced: r.replaced, layout: Boolean(pkg.layout), css: Boolean(pkg.css) });
     } catch (e) { return json(res, 400, { error: String(e.message).slice(0, 300) }); }
   }
-  return { handle, uploadTheme, syncMenus, isActive, activeThemeId };
+  return { handle, handleExt, uploadTheme, uploadPlugin, syncMenus, isActive, activeThemeId };
 }

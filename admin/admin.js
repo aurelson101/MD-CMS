@@ -1118,6 +1118,26 @@ for (const f of document.querySelectorAll("form.nl-send")) {
 
 // Thèmes : envoi d'une archive .zip (vérifiée côté serveur, installée inactive). Les messages venant du serveur sont insérés avec textContent.
 (() => {
+  // Import d'un plugin tiers (archive .zip) : même principe, le plugin arrive INACTIF
+  const pform = document.getElementById("plugin-form");
+  if (pform) {
+    const pout = document.getElementById("plugin-out"), pgo = document.getElementById("plugin-go");
+    const pstatus = (text, cls) => { pout.hidden = false; pout.replaceChildren(); const p = document.createElement("p"); p.textContent = text; if (cls) p.className = cls; pout.append(p); };
+    pform.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const file = document.getElementById("plugin-file").files[0];
+      if (!file) return;
+      if (file.size > 4 * 1024 * 1024) { pstatus("Archive trop volumineuse (4 Mo maximum).", "flash err"); return; }
+      pgo.disabled = true; pstatus("Vérification et installation…");
+      try {
+        const r = await fetch("/admin/transfer/import", { method: "POST", headers: { "x-csrf": csrf, "content-type": "application/zip", "x-source": "plugin" }, body: file });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) pstatus("Refusé : " + (j.error || "erreur " + r.status), "flash err");
+        else { pstatus("Plugin « " + j.name + " » " + (j.replaced ? "mis à jour" : "installé") + " (inactif). Rechargement…", "flash ok"); setTimeout(() => location.reload(), 900); }
+      } catch { pstatus("Échec de l'envoi.", "flash err"); }
+      pgo.disabled = false;
+    });
+  }
   const form = document.getElementById("theme-form");
   if (!form) return;
   const out = document.getElementById("theme-out"), go = document.getElementById("theme-go");

@@ -173,7 +173,7 @@ describe("Navigateur : administration", { skip }, () => {
     const { page } = await open("/admin/extensions");
     assert.equal(await page.locator('#side a[href="/admin/migration"]').count(), 0, "pas de rubrique tant que le plugin est inactif");
     const card = page.locator(".plugin", { hasText: "Import WordPress" }); assert.match(await card.locator(".pill").innerText(), /Inactif/);
-    assert.ok(await page.locator("button[disabled]", { hasText: "Importer un plugin" }).count(), "import de plugins tiers fermé");
+    assert.equal(await page.locator("#plugin-go[disabled]").count(), 0, "import de plugins tiers ouvert (isolé, inactif à l'arrivée)"); assert.ok(await page.locator("#plugin-form").count(), "formulaire d'import de plugin présent");
     await card.getByRole("button", { name: "Activer" }).click(); await page.waitForURL(/\/admin\/extensions/);
     assert.match(await page.locator(".plugin", { hasText: "Import WordPress" }).locator(".pill").innerText(), /Actif/);
     assert.equal(await page.locator('#side a[href="/admin/migration"]').count(), 1, "rubrique ajoutée");

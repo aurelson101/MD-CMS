@@ -102,7 +102,7 @@ test("Thèmes et plugins : import, activation, génération du site, repli sur C
 
   // Plugin Import WordPress : désactivé par défaut, invisible, refusé ; l'activer ouvre la rubrique et le menu ; le désactiver la referme
   let html = await (await admin("/admin/extensions")).text();
-  assert.match(html, /Import WordPress/); assert.match(html, /class="pill warn">Inactif/); assert.match(html, /Importer un plugin[\s\S]{0,80}disabled|disabled[^>]*>Importer un plugin/);
+  assert.match(html, /Import WordPress/); assert.match(html, /class="pill warn">Inactif/); assert.match(html, /Plugins tiers/); assert.match(html, /id="plugin-form"/); assert.doesNotMatch(html, /Importer un plugin[\s\S]{0,80}disabled|disabled[^>]*>Importer le plugin/, "l'import de plugins tiers est ouvert (isolé, inactif à l'arrivée)");
   assert.equal((await admin("/admin/migration")).status, 404); assert.doesNotMatch(await (await admin("/admin/dashboard")).text(), /href="\/admin\/migration"/);
   let r = await admin("/admin/transfer/import", { method: "POST", body: "<rss/>", headers: { "x-source": "wordpress", "content-type": "application/xml" } }); assert.equal(r.status, 403); assert.match((await r.json()).error, /désactivé/);
   assert.equal((await editor("/admin/extensions/toggle", form({ id: "wordpress-import", active: "1" }))).status, 403, "réservé à l'administrateur");

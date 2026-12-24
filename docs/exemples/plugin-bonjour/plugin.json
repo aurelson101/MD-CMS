@@ -1,0 +1,14 @@
+{
+  "id": "bonjour",
+  "name": "Bonjour",
+  "version": "1.0.0",
+  "author": "Votre nom",
+  "description": "Exemple : affiche une page avec la liste de vos articles publiés et un message réglable.",
+  "license": "AGPL-3.0",
+  "permissions": ["admin-page", "read-content"],
+  "menu": { "group": "outils", "label": "Bonjour", "icon": "puzzle" },
+  "settings": [
+    { "key": "message", "type": "text", "label": "Message d'accueil", "default": "Bonjour !" },
+    { "key": "limite", "type": "number", "label": "Nombre d'articles affichés", "default": 10 }
+  ]
+}

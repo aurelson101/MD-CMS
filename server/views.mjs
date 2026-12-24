@@ -22,6 +22,7 @@ export const MESSAGES = {
   "tr-limit": "Trop de traductions demandées : réessayez dans une heure.",
   deleted: "Supprimé et site mis à jour.",
   "plugin-on": "Plugin activé.",
+  "plugin-del": "Plugin supprimé.",
   "plugin-off": "Plugin désactivé.",
   "theme-on": "Thème activé, site régénéré.",
   "theme-del": "Thème supprimé.",

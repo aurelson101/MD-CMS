@@ -21,3 +21,7 @@ config/emails.json
 .DS_Store
 deploy/generated/
 .admin-initial-*.txt
+config/plugins-external.json
+# Plugins tiers déposés dans plugins/ (propres à chaque installation) : seul le README est suivi
+plugins/*
+!plugins/README.md
