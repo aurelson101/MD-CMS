@@ -83,10 +83,10 @@ export const legalPageHtml = (cfg, siteTitle) => cfg.legal.body.trim() ? markdow
 <p>Une question sur ces liens ? Utilisez la page de contact ou les commentaires du blog. <em>Amazon et le logo Amazon sont des marques d'Amazon.com, Inc. ou de ses filiales.</em></p>`;
 
 // Plan de monétisation d'un build : analyse (si l'article a changé), puis fournit les encarts
-export function affiliatePlan(posts) {
+export function affiliatePlan(posts, { off: pluginOff = false } = {}) {
   let cfg = getAffConfig();
   const off = { on: false, cfg, legal: () => "", shop: () => "", forPost: () => ({}), hardware: () => "", forTag: () => "", home: () => "", sidebar: () => "" };
-  if (!engineOn(cfg)) return off;
+  if (pluginOff || !engineOn(cfg)) return off;
   let db;
   try {
     cfg = { ...cfg, _products: effectiveMode(cfg) === "api" };   // API indisponible / inéligible : retour immédiat aux recherches

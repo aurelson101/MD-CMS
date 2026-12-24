@@ -13,8 +13,7 @@ import { THEME_ID } from "../lib/theme.mjs";
 import { provideMenu } from "./menu.mjs";
 import { readZip, writeZip } from "./zip.mjs";
 
-const CORE = [["monetisation", "Monétisation", "Moteur d'affiliation (désactivé par défaut)"], ["waf", "Pare-feu (WAF)", "Règles nginx, détection et blocage"], ["cache", "Cache et CDN", "En-têtes, purge, Cloudflare / Bunny / Fastly"],
-  ["langues", "Langues", "Traductions et interface multilingue"]];
+const CORE = [["waf", "Pare-feu (WAF)", "Règles nginx, détection et blocage"], ["langues", "Langues", "Traductions et interface multilingue"]];
 
 // À appeler au démarrage et après chaque (dés)activation : le menu reflète les plugins actifs
 export const syncMenus = () => provideMenu(activeMenus());
@@ -118,7 +117,7 @@ ${t.broken ? `<p class="flash err">Thème invalide : ${esc(t.broken)}</p>` : `<p
       if (area === "extensions" && sub === "toggle") {
         const p = findPlugin(String(f.id)); if (!p) throw new Error("Plugin inconnu.");
         const on = f.active === "1"; setActive(p.id, on); syncMenus();
-        if (p.id === "seo") await rebuild();                                  // le site change (balisage, redirections, fichiers pour les IA)
+        if (["seo", "monetisation", "cache"].includes(p.id)) await rebuild();                                  // le site change (balisage, redirections, fichiers pour les IA)
         await audit(s.user.id, on ? "plugin_on" : "plugin_off", req, p.id); return back(res, "/admin/extensions", on ? "plugin-on" : "plugin-off");
       }
       if (area === "themes" && sub === "activate") {

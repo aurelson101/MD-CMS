@@ -58,7 +58,7 @@ const listed = (x) => !(SEOON && x.seo?.noindex);                       // exclu
 const canonicalOf = (M) => (M?.canonical ? (M.canonical.startsWith("/") ? SITE.url + M.canonical : M.canonical) : undefined);
 const listRobots = (k) => (SEOON && SX.noindex[k] ? '<meta name="robots" content="noindex,follow">\n' : "");
 // Monétisation (AurelSon Affiliate Engine) : analyse des articles + encarts ; inactif tant que non activé dans l'administration
-const AFF = affiliatePlan(posts);
+const AFF = affiliatePlan(posts, { off: !pluginOn("monetisation") });   // plugin Monétisation désactivé : aucun encart, aucune page d'affiliation
 const affBody = (p, html, lang = SITE.lang) => { if (lang !== SITE.lang && !AFF.cfg.placements.english) return html;
   const b = AFF.forPost(p, lang === "fr" ? "fr" : "en"); return b.html ? placeInBody(html, b.html, AFF.cfg) + (AFF.cfg.placements.end ? b.html : "") : html; };
 
@@ -875,7 +875,7 @@ for (const p of [...listItems("post", { drafts: true }), ...pages]) {
 if (!PREVIEW) try { mkdirSync(DATA, { recursive: true }); writeFileSync(join(DATA, "lint.json"), JSON.stringify({ when: new Date().toISOString(), issues })); } catch { /* rapport facultatif */ }
 
 // ---------- Hébergement mutualisé : en-têtes de cache via .htaccess (inutile et ignoré avec nginx : les fichiers cachés y sont refusés) ----------
-{ const ec = edgeConfig(ROOT); if (hostingOf(ec, ROOT) === "shared") writeFileSync(join(OUT, ".htaccess"), htaccess(ec) + (SEOON ? renderApache(LIVE) : "")); }
+{ const ec = edgeConfig(ROOT); if (hostingOf(ec, ROOT) === "shared") { const ht = (pluginOn("cache") ? htaccess(ec) : "") + (SEOON ? renderApache(LIVE) : ""); if (ht) writeFileSync(join(OUT, ".htaccess"), ht); } }   // plugin Cache et CDN désactivé : plus d'en-têtes de cache, les redirections restent
 
 // ---------- Pré-compression gzip (servie par nginx gzip_static) ----------
 const GZ_LEVEL = (() => { try { const l = JSON.parse(readFileSync(join(ROOT, "config", "edge.json"), "utf8")).nginx?.gzipLevel; return Number.isInteger(l) && l >= 4 && l <= 9 ? l : 9; } catch { return 9; } })();

@@ -10,11 +10,15 @@ Un plugin livré est du code du dépôt, relu et testé avec le reste de MD-CMS.
 | --- | --- | --- |
 | **Sauvegardes** | Sauvegarde nocturne (base, contenu, secrets), copies chiffrées vers des destinations distantes, rétention, alertes, vérification de restauration : [guide](CACHE-BACKUP.md) | **Actif** |
 | **SEO & GEO** | Référencement type Yoast / Rank Math : panneau SEO et analyse dans l'éditeur, redirections 301/302/410 réelles, balisage, plan du site, `llms.txt`, robots d'IA : [guide](SEO.md) | **Actif** |
+| **Monétisation** | Moteur d'affiliation Amazon (encarts, boutique, mentions légales, suivi des clics) : [guide](AFFILIATE.md). Chaque fonction reste à activer dans la rubrique | **Actif** |
+| **Cache et CDN** | En-têtes de cache nginx / `.htaccess`, purge Cloudflare, Bunny ou Fastly à chaque publication : [guide](CACHE-BACKUP.md) | **Actif** |
 | **Import WordPress** | Importe un export WordPress (articles, pages, images, commentaires, anciennes adresses) : [guide](MIGRATION-WORDPRESS.md) | Inactif |
 
 Activer ou désactiver un plugin est journalisé (`plugin_on`, `plugin_off`). Une fois l'import terminé, vous pouvez le désactiver : la fonction se referme, vos contenus importés restent.
 
-Les modules du cœur (monétisation, pare-feu WAF, cache et CDN, langues) sont séparés du reste du code mais ne se désactivent pas depuis cette page.
+Désactiver **Monétisation** retire du site les encarts, la boutique, la page de mention d'affiliation et le comptage des clics (réglages et historique conservés). Désactiver **Cache et CDN** arrête la purge du CDN et retire les en-têtes de cache du `.htaccess` ; la configuration nginx déjà appliquée reste en place jusqu'à ce que vous la retiriez.
+
+Les modules du cœur (pare-feu WAF, langues) sont séparés du reste du code mais ne se désactivent pas depuis cette page.
 
 ## Pourquoi l'import de plugins tiers est fermé
 

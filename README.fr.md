@@ -28,6 +28,7 @@
 - **Plugins livrés, activables** :
   - **SEO & GEO** (actif par défaut, façon Yoast / Rank Math) : panneau SEO dans l'éditeur avec aperçu Google, requête principale et jusqu'à 4 secondaires, analyse en direct (référencement, lisibilité avec indice de Flesch, moteurs IA), suggestions de liens internes, contenus orphelins, titre et description propres aux réseaux sociaux, balises de vérification des moteurs et profils `sameAs`, titre, méta description, canonique, `noindex` et type de balisage par contenu ; édition en lot ; **vraies redirections 301/302/307/308/410** (snippet nginx validé par un assistant root, `.htaccess` en mutualisé), détection des boucles, import et export CSV ; `llms.txt` et politique des robots d'IA ([guide](docs/SEO.md)).
   - **Sauvegardes** (actif par défaut) : jeu nocturne (base, contenu, secrets chiffrés, manifeste SHA-256), copies AES-256-GCM vers SFTP, S3, WebDAV, Drive…, chiffrées par blocs de 4 Mo (sans limite de taille), rétention, alertes d'échec, vérification de restauration de chaque fichier ([guide](docs/CACHE-BACKUP.md)).
+  - **Monétisation** (actif par défaut, chaque fonction reste à activer) et **Cache et CDN** (actif par défaut) : le moteur d'affiliation et les en-têtes de cache / purge du CDN sont aussi des plugins, désactivables dans Extensions ([affiliation](docs/AFFILIATE.md), [cache](docs/CACHE-BACKUP.md)).
   - **Import WordPress** (**bêta**) (articles, pages, images, commentaires, menu, descriptions SEO, anciennes adresses redirigées), désactivé par défaut, réservé à l'administrateur ([guide](docs/MIGRATION-WORDPRESS.md), [extensions](docs/EXTENSIONS.md)).
 
 **Lecteurs**
@@ -107,7 +108,7 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 | [WAF](docs/WAF.md) | Pare-feu applicatif nginx |
 | [Cache et sauvegardes](docs/CACHE-BACKUP.md) | CDN, purge, sauvegardes et restauration |
 | [Langues et sécurité de l'admin](docs/LANGUES-SECURITE.md) | Traductions, adresse d'administration personnalisée, liste blanche d'IP |
-| [Monétisation](docs/AFFILIATE.md) | Moteur d'affiliation (désactivé par défaut) |
+| [Monétisation](docs/AFFILIATE.md) | Plugin Monétisation : moteur d'affiliation (chaque fonction à activer) |
 
 ## Tests
 

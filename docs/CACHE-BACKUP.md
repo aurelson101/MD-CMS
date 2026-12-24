@@ -1,5 +1,7 @@
 # Cache, CDN et sauvegardes
 
+**Cache et CDN** et **Sauvegardes** sont des plugins livrés, actifs par défaut (rubrique **Extensions**). Désactiver Cache et CDN arrête la purge du CDN et retire les en-têtes de cache du `.htaccess` ; la configuration nginx déjà appliquée reste en place.
+
 ## Selon votre hébergement
 
 | | Serveur dédié / VPS (root) | Hébergement mutualisé (sans root) |

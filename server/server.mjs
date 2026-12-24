@@ -46,6 +46,7 @@ import { getBackup } from "../backup/config.mjs";
 import { tick as wafTick, writeConfig as wafWrite, alertFor as wafAlert } from "../waf/service.mjs";
 import { recordClick as affClick, cycle as affCycle, weeklyReport as affReport } from "../affiliate/service.mjs";
 
+const MON = () => plugins.isActive("monetisation"), CACHE = () => plugins.isActive("cache");   // plugins Monétisation et Cache/CDN (actifs par défaut)
 const BK = () => plugins.isActive("backup");   // plugin Sauvegardes (actif par défaut) : désactivé, ni sauvegarde, ni alerte, ni rubrique
 const PORT = Number(process.env.PORT || 3100);
 const SITE_URL = process.env.SITE_URL || "https://blog.example.com";
@@ -152,7 +153,7 @@ const badCsrf = (res, back = "/admin/posts") => send(res, 403, V.simplePage("Req
 const rebuild = coalesce(() => new Promise((resolve) =>
   execFile(process.execPath, ["--no-warnings", join(ROOT, "build.mjs")], { cwd: ROOT, timeout: 120_000 }, (err, out, errOut) => { if (!err) cdnPurgeAfterBuild(); resolve({ ok: !err, out: (errOut || out || "").slice(0, 400) }); })));
 let purgeTimer = null;
-function cdnPurgeAfterBuild() { try { const c = getEdge(); if (c.cdn.provider === "none" || !c.cdn.purgeOnBuild) return; clearTimeout(purgeTimer); purgeTimer = setTimeout(() => cdnPurge(c).then((r) => { if (!r.ok) console.error("[cdn]", r.msg); }).catch(() => {}), 10_000); } catch { /* purge facultative */ } }
+function cdnPurgeAfterBuild() { try { if (!CACHE()) return; const c = getEdge(); if (c.cdn.provider === "none" || !c.cdn.purgeOnBuild) return; clearTimeout(purgeTimer); purgeTimer = setTimeout(() => cdnPurge(c).then((r) => { if (!r.ok) console.error("[cdn]", r.msg); }).catch(() => {}), 10_000); } catch { /* purge facultative */ } }
 
 // ---------- IndexNow : prévient Bing, Yandex & co. des pages nouvelles, modifiées ou supprimées ----------
 // Seules des adresses publiques du sitemap sont envoyées (jamais de brouillon). Désactivable : INDEXNOW=0 dans .env. Google n'utilise pas IndexNow.
@@ -1465,6 +1466,7 @@ const wafAdmin = createWafAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsr
 const affAdmin = createAffAdmin({ V, send, redirect, gate, ctxOf, csrfOk, badCsrf, readBody, audit, rebuild });
 // Comptage anonyme des clics sur les encarts : identifiant d'encart connu uniquement, sans cookie ni IP stockée
 async function handleAffClick(req, res) {
+  if (!MON()) return json(res, 404, { error: "désactivé" });
   if (!String(req.headers["content-type"] || "").startsWith("application/json") || String(req.headers.origin || SITE_URL) !== SITE_URL) return json(res, 400, { error: "requête refusée" });
   if (limited(`aff:${clientIp(req)}`, 60, 3600_000)) return json(res, 429, { error: "limite" });
   let b; try { b = JSON.parse((await readBody(req, 300)).toString("utf8")); } catch { return json(res, 400, { error: "requête invalide" }); }
@@ -2237,7 +2239,10 @@ async function route(req, res) {
   if (path === "/admin/profile/recovery" && method === "POST") return handleProfile(req, res, "recovery");
   if (path === "/admin/avatar") return handleProfile(req, res, "avatar-get");
   if (path === "/admin/widgets") return handleWidgets(req, res);
-  if (path === "/admin/cache" || path.startsWith("/admin/cache/")) return edgeAdmin(req, res, path);
+  if (path === "/admin/cache" || path.startsWith("/admin/cache/")) {
+    if (!CACHE()) { const s = await gate(req, res); if (!s) return; return send(res, 404, V.simplePage("Plugin désactivé", "Cache et CDN est un plugin livré avec MD-CMS, actuellement désactivé. Activez-le dans Extensions.", ["/admin/extensions", "Extensions"])); }
+    return edgeAdmin(req, res, path);
+  }
   if (path === "/admin/sauvegardes" || path.startsWith("/admin/sauvegardes/")) {
     if (!BK()) { const s = await gate(req, res); if (!s) return; return send(res, 404, V.simplePage("Plugin désactivé", "Les sauvegardes sont un plugin livré avec MD-CMS, actuellement désactivé : aucune sauvegarde n'est créée. Réactivez-le dans Extensions.", ["/admin/extensions", "Extensions"])); }
     return backupAdmin(req, res, path);
@@ -2251,7 +2256,10 @@ async function route(req, res) {
     return wpImport.handle(req, res, path);
   }
   if (path === "/admin/waf" || path.startsWith("/admin/waf/")) return wafAdmin(req, res, path);
-  if (path === "/admin/monetisation" || path.startsWith("/admin/monetisation/")) return affAdmin(req, res, path);
+  if (path === "/admin/monetisation" || path.startsWith("/admin/monetisation/")) {
+    if (!MON()) { const s = await gate(req, res); if (!s) return; return send(res, 404, V.simplePage("Plugin désactivé", "La monétisation est un plugin livré avec MD-CMS, actuellement désactivé. Activez-le dans Extensions.", ["/admin/extensions", "Extensions"])); }
+    return affAdmin(req, res, path);
+  }
   if (path === "/admin/quality/fix" && method === "POST") {
     const s = await gate(req, res); if (!s) return;
     const f = await form(req, 1_000);
@@ -2317,9 +2325,9 @@ server.requestTimeout = 30_000; server.headersTimeout = 10_000; server.maxHeader
 server.listen(PORT, "127.0.0.1", () => console.log(`admin en écoute sur 127.0.0.1:${PORT}${serveStatic ? " (site statique servi par Node : essai local)" : ""}`));
 
 // Cycle automatique de monétisation (analyse IA facultative, synchronisation Creators API, nettoyage des données expirées)
-setTimeout(() => affCycle().then((r) => r && rebuild()).catch((e) => console.error("[aff]", e.message)), 90_000).unref();
-setInterval(() => affCycle().then((r) => r && rebuild()).catch((e) => console.error("[aff]", e.message)), 3600_000).unref();
-setInterval(() => { try { const r = affReport(); if (r) sendMail({ to: NOTIFY, subject: "Monétisation : rapport hebdomadaire", ...T.renderMail({ preheader: `${r.clicks} clic(s) cette semaine`, title: "Rapport hebdomadaire de monétisation", paragraphs: [`${r.clicks} clic(s) sur les encarts ces 7 derniers jours.`, `${r.active} recommandation(s) active(s), dont ${r.prods} produit(s) réel(s) (mode : ${r.mode === "api" ? "Creators API" : "recherches"}).`, r.top.length ? "Les plus cliquées : " + r.top.map((t) => `${t.title} (${t.n})`).join(", ") + "." : "Aucun clic cette semaine."], button: { label: "Ouvrir la monétisation", url: `${SITE_URL}/admin/monetisation` }, footer: "Rapport automatique, désactivable dans Monétisation → Automatisation." }) }).catch(() => {}); } catch (e) { console.error("[aff-report]", e.message); } }, 6 * 3600_000).unref();
+setTimeout(() => MON() && affCycle().then((r) => r && rebuild()).catch((e) => console.error("[aff]", e.message)), 90_000).unref();
+setInterval(() => MON() && affCycle().then((r) => r && rebuild()).catch((e) => console.error("[aff]", e.message)), 3600_000).unref();
+setInterval(() => { try { if (!MON()) return; const r = affReport(); if (r) sendMail({ to: NOTIFY, subject: "Monétisation : rapport hebdomadaire", ...T.renderMail({ preheader: `${r.clicks} clic(s) cette semaine`, title: "Rapport hebdomadaire de monétisation", paragraphs: [`${r.clicks} clic(s) sur les encarts ces 7 derniers jours.`, `${r.active} recommandation(s) active(s), dont ${r.prods} produit(s) réel(s) (mode : ${r.mode === "api" ? "Creators API" : "recherches"}).`, r.top.length ? "Les plus cliquées : " + r.top.map((t) => `${t.title} (${t.n})`).join(", ") + "." : "Aucun clic cette semaine."], button: { label: "Ouvrir la monétisation", url: `${SITE_URL}/admin/monetisation` }, footer: "Rapport automatique, désactivable dans Monétisation → Automatisation." }) }).catch(() => {}); } catch (e) { console.error("[aff-report]", e.message); } }, 6 * 3600_000).unref();
 // WAF : expiration des bannissements et bannissement automatique (toutes les minutes)
 setInterval(() => { try { const t = wafTick(); if (t.changed) wafWrite(); const a = wafAlert(t); if (a) sendMail({ to: NOTIFY, subject: a.subject, ...T.renderMail({ preheader: a.lines[0], title: "Alerte du WAF", paragraphs: a.lines, button: { label: "Ouvrir le WAF", url: `${SITE_URL}/admin/waf/events` }, footer: "Alerte automatique (une par heure au maximum), réglable dans WAF → Règles." }) }).catch(() => {}); } catch (e) { console.error("[waf]", e.message); } }, 60_000).unref();
 setInterval(safe("issue", startDueIssue), 60_000).unref();
@@ -2382,7 +2390,7 @@ setInterval(() => {
   } catch (e) { console.error("[backup-alert]", e.message); }
 }, 600_000).unref();
 setInterval(async () => {
-  try { const c = getEdge(); if (c.cdn.provider === "none" || !c.cdn.realIp || Date.now() - c.cdn.rangesAt < 7 * 86400_000) return; if (await cdnRefresh().then(() => true, () => false)) edgeWrite(); } catch { /* réessai à la prochaine heure */ }
+  try { if (!CACHE()) return; const c = getEdge(); if (c.cdn.provider === "none" || !c.cdn.realIp || Date.now() - c.cdn.rangesAt < 7 * 86400_000) return; if (await cdnRefresh().then(() => true, () => false)) edgeWrite(); } catch { /* réessai à la prochaine heure */ }
 }, 3600_000).unref();
 
 // Planification interne de la sauvegarde (hébergement mutualisé sans minuterie système) : une fois par jour après 3 h
