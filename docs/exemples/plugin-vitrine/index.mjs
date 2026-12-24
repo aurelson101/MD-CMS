@@ -15,7 +15,7 @@ export async function handle(event, payload, ctx) {
       { place: "post-end", markdown: "Merci de votre lecture. Tous les articles sont listés dans le [plan du site](/plan/)." },
     ],
     pages: [
-      { slug: "plan", title: "Plan du site", description: "Tous les articles du site.", markdown: `# Plan du site\n\n${posts.map((p) => `- [${p.title}](/${p.slug}/) — ${p.date}`).join("\n") || "Aucun article."}` },
+      { slug: "plan", title: "Plan du site", description: "Tous les articles du site.", markdown: `${posts.map((p) => `- [${p.title}](/${p.slug}/) — ${p.date}`).join("\n") || "Aucun article."}` },
       { slug: "notes-internes", title: "Notes", markdown: "Page publique mais non indexée.", noindex: true },
     ],
     css: ".plugin-block { font-size: .92rem; opacity: .9; }",

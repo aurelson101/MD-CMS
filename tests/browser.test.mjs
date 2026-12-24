@@ -514,6 +514,46 @@ describe("Navigateur : administration", { skip }, () => {
     const gone = await open("/admin/ext/bonjour"); assert.equal(gone.status, 404, "page fermée une fois désactivé"); await gone.page.close(); await page.close();
   });
 
+  T("plugin tiers d'exemple « Vitrine » par l'interface : permissions affichées, activation, site publié modifié (en-tête, pied de page, fin d'article, page, style), rapport, réglages, désactivation", async () => {
+    const SHOTS = process.env.MDCMS_SHOTS || "";
+    const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true }); };
+    const dist = (f) => join(copy, "dist", f), read = (f) => readFileSync(dist(f), "utf8");
+    const until = async (cond, what) => { for (let i = 0; i < 100; i++) { try { if (cond()) return; } catch { /* pas encore généré */ } await new Promise((r) => setTimeout(r, 300)); } assert.fail("délai dépassé : " + what); };
+    cpSync(join(ROOT, "docs", "exemples", "plugin-vitrine"), join(copy, "plugins", "vitrine"), { recursive: true });
+    const { page } = await open("/admin/extensions"), card = (n) => page.locator(".plugin", { hasText: n });
+    const c = card("Vitrine").first(); assert.match(await c.locator(".pill").first().innerText(), /Inactif/);
+    const txt = await c.innerText();
+    for (const w of [/en-tête/i, /pied de page|texte/i, /pages? publique|page/i, /feuille de style|style/i]) assert.match(txt, w, "chaque permission du site est décrite : " + w);
+    assert.ok(!existsSync(dist("plan/index.html")) && !existsSync(dist("plugins/vitrine.css")), "rien n'est publié tant que le plugin est inactif"); await shot(page, "v1-detecte");
+    const confirm = await c.locator("form[data-confirm]").first().getAttribute("data-confirm"); assert.match(confirm, /site/i, "la confirmation évoque le site");
+    await c.getByRole("button", { name: "Activer" }).click(); await page.waitForURL(/\/admin\/extensions/);
+    await until(() => existsSync(dist("plan/index.html")) && existsSync(dist("plugins/vitrine.css")), "site régénéré à l'activation");
+    await page.reload(); const on = card("Vitrine").first(); assert.match(await on.locator(".pill").first().innerText(), /Actif/);
+    assert.match(await on.innerText(), /dernière génération/, "rapport de génération affiché"); assert.match(await on.innerText(), /plan/, "la page publiée est citée"); await shot(page, "v2-actif");
+    // ce que voit un visiteur sur le site public
+    const pubPage = await ctx.newPage(); watch(pubPage);
+    await pubPage.goto(publicSite + "/");
+    assert.equal(await pubPage.locator('meta[name="theme-color"]').getAttribute("content"), "#0b64a8", "balise d'en-tête");
+    assert.match(await pubPage.locator("footer").first().innerText(), /MD-CMS/, "mention du pied de page");
+    assert.equal(await pubPage.locator('link[rel="stylesheet"][href^="/plugins/vitrine.css"]').count(), 1, "feuille de style du plugin liée");
+    await shot(pubPage, "v3-accueil");
+    await pubPage.goto(publicSite + "/article-piege/"); assert.match(await pubPage.locator("article").first().innerText(), /Merci de votre lecture/, "bloc de fin d'article");
+    assert.equal(await pubPage.locator("article a[href='/plan/']").count(), 1, "lien vers la page du plugin");
+    await pubPage.goto(publicSite + "/plan/"); assert.match(await pubPage.locator("main").innerText(), /Plan du site/); assert.ok(await pubPage.locator("main a", { hasText: "Article piège" }).count(), "le plan liste les articles"); await shot(pubPage, "v4-plan");
+    await pubPage.goto(publicSite + "/notes-internes/"); assert.match(await pubPage.locator('meta[name="robots"]').getAttribute("content"), /noindex/, "page non indexée");
+    assert.doesNotMatch(read("sitemap.xml"), /notes-internes/, "absente du plan de site XML");
+    assert.equal(await pubPage.evaluate(() => document.querySelectorAll("script[src*='plugin'], iframe").length), 0, "aucun script ni cadre ajouté par le plugin");
+    // réglages : la couleur et la mention changent, le site est régénéré
+    await page.goto(site + "/admin/ext/vitrine"); assert.equal(await page.locator("h1").innerText(), "Vitrine");
+    await page.fill('input[name="couleur"]', "#aa2200"); await page.fill('input[name="mention"]', "Fait main, **sans fard**."); await page.getByRole("button", { name: "Enregistrer" }).click(); await page.waitForURL(/saved=1/);
+    await until(() => /#aa2200/i.test(read("index.html")) && /sans fard/.test(read("index.html")), "site régénéré après changement de réglages");
+    await pubPage.goto(publicSite + "/"); assert.equal(await pubPage.locator('meta[name="theme-color"]').getAttribute("content"), "#aa2200"); assert.match(await pubPage.locator("footer").first().innerHTML(), /<strong>sans fard<\/strong>/);
+    // désactivation : le site revient à l'état d'origine
+    await page.goto(site + "/admin/extensions"); await card("Vitrine").first().getByRole("button", { name: "Désactiver" }).click(); await page.waitForURL(/\/admin\/extensions/);
+    await until(() => !existsSync(dist("plan/index.html")) && !/aa2200/i.test(read("index.html")), "site nettoyé à la désactivation");
+    assert.doesNotMatch(read("index.html"), /vitrine\.css|sans fard/); await pubPage.close(); await page.close();
+  });
+
   T("aucune erreur JavaScript, violation de CSP ni ressource introuvable pendant tous ces parcours", () => {
     assert.deepEqual(errors, []);
   });
