@@ -2,7 +2,7 @@
 // Aucune adresse IP ni user-agent n'est conservé : seuls des compteurs par jour (pages, référents, 404) sont écrits.
 import { openSync, readSync, closeSync, fstatSync, writeFileSync, renameSync, readFileSync, existsSync, chownSync, chmodSync, statSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { DATA } from "../lib/config.mjs";
+import { DATA, ROOT } from "../lib/config.mjs";
 
 const LOG = process.env.STATS_LOG || "/var/log/nginx/blog.example.com.access.log";
 const OWN_HOST = new URL(process.env.SITE_URL || "https://blog.example.com").hostname;
@@ -11,6 +11,13 @@ const MONTHS = { Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06
 const LINE = /^(\S+) \S+ \S+ \[(\d{2})\/(\w{3})\/(\d{4}):[^\]]+\] "(\S+) (\S+) [^"]*" (\d{3}) \d+ "([^"]*)" "([^"]*)"/;
 const BOT = /bot|crawl|spider|slurp|curl|wget|python|monitor|headless|preview|fetch|axios|go-http|scan|uptime|feed|lighthouse|facebookexternalhit|bytespider/i;
 
+// Adresses d'administration : /admin, plus l'adresse personnalisée (et celle en cours de vérification) de config/security.json. Elles ne sont ni des pages vues
+// ni des 404 à rediriger, et ne doivent surtout pas être recopiées dans les statistiques (l'adresse personnalisée est un secret relatif).
+const ADMIN = (() => {
+  let c = {}; try { c = JSON.parse(readFileSync(process.env.SECURITY_CONFIG_FILE || join(ROOT, "config", "security.json"), "utf8")); } catch { /* adresse par défaut */ }
+  const segs = ["admin", c.adminPath, c.pending].filter((x) => typeof x === "string" && /^[a-z0-9-]{1,40}$/.test(x));
+  return new RegExp(`^/(${segs.join("|")})(/|$)`);
+})();
 mkdirSync(DATA, { recursive: true });
 const statsFile = join(DATA, "stats.json"), stateFile = join(DATA, "stats-state.json");
 const read = (f, d) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return d; } };
@@ -51,8 +58,8 @@ for (const line of lines) {
   const d = (stats.days[day] ??= { views: 0, bots: 0, pages: {}, refs: {}, nf: {}, status: {} });
   const path = rawPath.split("?")[0].slice(0, 120);
   bump(d.status, `${status[0]}xx`);
-  const pageLike = (path.endsWith("/") || !/\.[a-z0-9]{2,5}$/i.test(path)) && !/^\/(admin|api|relecture|\.well-known)/.test(path);
-  if (status === "404") { bump(d.nf, path); continue; }
+  const pageLike = (path.endsWith("/") || !/\.[a-z0-9]{2,5}$/i.test(path)) && !ADMIN.test(path) && !/^\/(api|relecture|\.well-known)(\/|$)/.test(path);   // avec borne : un article « admin-aide » ou « api-rest » est une vraie page
+  if (status === "404") { if (!ADMIN.test(path)) bump(d.nf, path); continue; }
   if (!pageLike || !["200", "304"].includes(status) || method !== "GET") continue;
   if (BOT.test(ua)) { d.bots++; continue; }
   d.views++;
