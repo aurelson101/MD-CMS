@@ -11,7 +11,7 @@ import { openDb, dbConfig } from "./server/db.mjs";
 import { ROOT, DATA, getSite, getMenu, getMediaMeta, getAlbums, getPreviews, getWidgets } from "./lib/config.mjs";
 import { esc, slugify, safeUrl, markdown } from "./lib/markdown.mjs";
 import { listItems, readTranslation, scanTranslations, todayParis, RESERVED } from "./lib/content.mjs";
-import { getLangConfig, langInfo, intlLocale, localize } from "./lib/i18n.mjs";
+import { getLangConfig, langInfo, intlLocale, localize, allLanguages } from "./lib/i18n.mjs";
 import { affiliatePlan, placeInBody } from "./affiliate/render.mjs";
 import { collectSite, saveReport } from "./lib/extplugins.mjs";
 import { getWaf } from "./waf/config.mjs";
@@ -698,7 +698,7 @@ if (ALBUMS.length) {
 
 // Pages publiées par des plugins tiers (permission site-pages) : jamais à l'adresse d'un contenu, d'une page réservée ou d'un préfixe de langue ; la première arrivée garde l'adresse
 {
-  const taken = new Set([...posts, ...pages].map((x) => x.slug)), reserved = new Set(["admin", "api", "media", "assets", "themes", "plugins", "relecture", "og", "tags", "archives", "series", "recherche", "albums", "feed", "sitemap", "robots", "llms", "commencer", "glossaire", "boutique", "materiel-recommande", "programme-affiliation-amazon", "404", "static"]);
+  const taken = new Set([...posts, ...pages].map((x) => x.slug)), reserved = new Set(["admin", "api", "media", "assets", "themes", "plugins", "relecture", "og", "tags", "archives", "series", "recherche", "albums", "feed", "sitemap", "robots", "llms", "commencer", "glossaire", "boutique", "materiel-recommande", "programme-affiliation-amazon", "404", "static", ...allLanguages(LC).map((l) => l.code)]);   // adresses de langues : celles du catalogue et celles ajoutées à la main (pt-br, zh-tw…), activées ou non, traduites ou non
   for (const g of PLG.pages) {
     if (taken.has(g.slug) || reserved.has(g.slug) || /^[a-z]{2,3}$/.test(g.slug) || existsSync(join(OUT, g.slug))) {
       console.warn(`[plugin ${g.id}] page « ${g.slug} » ignorée : adresse déjà utilisée ou réservée.`);
