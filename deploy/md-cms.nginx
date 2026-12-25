@@ -35,7 +35,7 @@ server {
     # Mode maintenance : activé depuis l'admin (Réglages), qui crée/supprime maintenance/on. Admin, API et ACME restent joignables.
     set $maintenance 0;
     if (-f /home/mdcms/md-cms/maintenance/on) { set $maintenance 1; }
-    if ($uri ~ ^/(admin|api/|\.well-known/)) { set $maintenance 0; }
+    if ($uri ~ ^/(admin(/|$)|api/|\.well-known/)) { set $maintenance 0; }
     # Adresse de l'administration (personnalisable) et restriction par IP : généré par l'administration (Sécurité), appliqué par blog-admin-apply
     include /etc/nginx/snippets/blog-admin-server.conf;
     if ($maintenance) { return 503; }
