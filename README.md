@@ -103,7 +103,7 @@ The guides are written in French.
 | [Database](docs/BASE-DE-DONNEES.md) | SQLite, PostgreSQL or MySQL: choice, migration, backups, tests |
 | [Configuration](docs/CONFIGURATION.md) | `.env` variables, admin settings, e-mails |
 | [Usage](docs/UTILISATION.md) | Writing and publishing, Markdown syntax, article front matter, moderation, newsletter |
-| [Extensions](docs/EXTENSIONS.md) | Bundled plugins (enable, disable), why third-party plugins are closed |
+| [Extensions](docs/EXTENSIONS.md) | Bundled plugins (enable, disable), third-party plugins (folder `plugins/` or .zip, sandboxed, permissions) and the `site-*` permissions that let a plugin modify the site |
 | [Themes](docs/THEMES.md) | Bundled themes, preview, importing and activating a theme: format, templates, security |
 | [SEO & GEO](docs/SEO.md) | SEO plugin: editor panel and analysis, redirects (real HTTP codes), sitemap, robots.txt, `llms.txt`, AI crawlers |
 | [WordPress migration](docs/MIGRATION-WORDPRESS.md) | WordPress import plugin: articles, images, comments, old URLs |
@@ -116,7 +116,7 @@ The guides are written in French.
 ## Tests
 
 ```sh
-npm test                       # 125 tests, SQLite only; the browser test is skipped if no Chrome/Chromium/Brave is installed
+npm test                       # 160+ tests, SQLite only; the browser test is skipped if no Chrome/Chromium/Brave is installed
 TEST_PG_URL=postgres://… TEST_MYSQL_URL=mysql://… npm test   # + PostgreSQL and MySQL (test databases, emptied)
 ```
 

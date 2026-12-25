@@ -101,7 +101,7 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 | [Base de données](docs/BASE-DE-DONNEES.md) | SQLite, PostgreSQL ou MySQL : choix, migration, sauvegardes, tests |
 | [Configuration](docs/CONFIGURATION.md) | Variables `.env`, réglages de l'administration, e-mails |
 | [Utilisation](docs/UTILISATION.md) | Écrire et publier, syntaxe Markdown, en-tête des articles, modération, newsletter |
-| [Extensions](docs/EXTENSIONS.md) | Plugins livrés (activer, désactiver), pourquoi les plugins tiers sont fermés |
+| [Extensions](docs/EXTENSIONS.md) | Plugins livrés (activer, désactiver), plugins tiers (dossier `plugins/` ou .zip, bac à sable, permissions) et permissions `site-*` pour modifier le site |
 | [Thèmes](docs/THEMES.md) | Thèmes livrés, aperçu, importer et activer un thème : format, gabarits, sécurité |
 | [SEO & GEO](docs/SEO.md) | Plugin SEO : panneau et analyse dans l'éditeur, redirections (vrais codes HTTP), plan du site, robots.txt, `llms.txt`, robots d'IA |
 | [Migration WordPress](docs/MIGRATION-WORDPRESS.md) | Plugin Import WordPress : articles, images, commentaires, anciennes adresses |
@@ -114,7 +114,7 @@ L'assistant affiche une seule fois le mot de passe temporaire de l'administrateu
 ## Tests
 
 ```sh
-npm test                       # 125 tests, SQLite uniquement ; le test navigateur est sauté si aucun Chrome/Chromium/Brave n'est installé
+npm test                       # plus de 160 tests, SQLite uniquement ; le test navigateur est sauté si aucun Chrome/Chromium/Brave n'est installé
 TEST_PG_URL=postgres://… TEST_MYSQL_URL=mysql://… npm test   # + PostgreSQL et MySQL (bases de test, vidées)
 ```
 
