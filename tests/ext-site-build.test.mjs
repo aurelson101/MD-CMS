@@ -60,6 +60,12 @@ test("Génération : un plugin hostile, pourtant doté des quatre permissions, n
   assert.ok(!existsSync(join(copy, "dist", "plugins", "intrus.css")), "feuille de style invalide : aucun fichier");
   const r = report(); assert.match(r.intrus.ignored.join(" "), /balise refusée/); assert.match(r.intrus.ignored.join(" "), /page « plan » : adresse déjà utilisée/); assert.match(r.intrus.ignored.join(" "), /page « premier »/); assert.deepEqual(r.intrus.pages, ["mon-intrus"], "seules les pages réellement publiées sont comptées"); assert.match(r.intrus.ignored.join(" "), /css refusé/); assert.match(r.plante.error, /boum volontaire/); assert.match(r.boucle.error, /Délai dépassé/);
   assert.match(dist("index.html"), /theme-color/, "l'exemple vitrine est toujours appliqué malgré les autres plugins");
+  // deux plugins qui définissent la même balise <meta name="theme-color"> : une seule par page, celle du plugin activé en premier (vitrine), l'autre est signalé
+  put("doublon", { "plugin.json": { id: "doublon", name: "Doublon", permissions: ["site-head"] }, "index.mjs": `export const handle = (e) => e === "site.build" ? { head: [{ tag: "meta", name: "theme-color", content: "#ff0000" }, { tag: "meta", name: "application-name", content: "doublon" }] } : null;` });
+  xp('X.activate("doublon");'); build();
+  assert.equal((dist("index.html").match(/<meta name="theme-color"/g) || []).length, 1, "une seule balise theme-color"); assert.match(dist("index.html"), /theme-color" content="#0b64a8"/, "celle du plugin activé en premier"); assert.doesNotMatch(dist("index.html"), /#ff0000/);
+  assert.match(dist("index.html"), /name="application-name" content="doublon"/, "ses autres balises restent publiées"); assert.match(report().doublon.ignored.join(" "), /balise « theme-color » : déjà définie par le plugin « vitrine »/, "le refus est expliqué");
+  xp('X.deactivate("doublon");'); build();
 });
 test("Génération : désactiver ou suspendre un plugin retire ses contributions du site à la génération suivante ; un permission retirée du manifeste ne s'applique pas", () => {
   xp('for (const id of ["intrus", "plante", "boucle"]) X.deactivate(id);'); build(); assert.doesNotMatch(dist("index.html"), /name="keywords" content="ok"/); assert.ok(!existsSync(join(copy, "dist", "mon-intrus")), "page de plugin désactivé retirée");
