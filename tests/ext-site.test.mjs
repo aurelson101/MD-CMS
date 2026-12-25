@@ -18,14 +18,14 @@ test("Sans permission, rien n'est repris : chaque contribution est ignorée et s
   for (const bad of [null, undefined, 42, "x", []]) assert.match(sanitizeSite(bad, ALL).ignored[0], /sans contributions/);
 });
 test("En-tête : balises autorisées seulement, valeurs échappées, jamais de script ni d'attribut libre ; JSON-LD sans fermeture de script possible", () => {
-  const r = sanitizeSite({ head: [
+  const out = sanitizeSite({ head: [
     { tag: "meta", name: "theme-color", content: '#fff" onload="alert(1)' }, { tag: "meta", name: "google-site-verification", content: "abc123" }, { tag: "meta", name: "fediverse:creator", content: "@moi@exemple.org" },
     { tag: "meta", name: "robots", content: "noindex" }, { tag: "meta", name: "description", content: "écrase la description" }, { tag: "meta", "http-equiv": "refresh", content: "0;url=https://evil.example" }, { tag: "meta", name: "viewport", content: "x" },
     { tag: "link", rel: "me", href: "https://mastodon.example/@moi" }, { tag: "link", rel: "alternate", type: "application/rss+xml", href: "/autre.xml", title: 'Flux "X"' }, { tag: "link", rel: "alternate", type: "text/html", href: "/x/" },
     { tag: "link", rel: "stylesheet", href: "https://evil.example/x.css" }, { tag: "link", rel: "canonical", href: "https://evil.example/" }, { tag: "link", rel: "preconnect", href: "https://tracker.example" }, { tag: "link", rel: "me", href: "javascript:alert(1)" }, { tag: "link", rel: "me", href: "//evil.example/x" }, { tag: "link", rel: "me", href: 'https://e.example/"><script>' },
     { tag: "script", src: "https://evil.example/x.js" }, { tag: "style", content: "body{}" }, { tag: "jsonld", data: { "@context": "https://schema.org", "@type": "Thing", name: "</script><script>alert(1)</script>" } }, "pas un objet", null,
-  ] }, ALL).head.join("\n");
-  assert.match(r, /<meta name="theme-color" content="#fff&quot; onload=&quot;alert\(1\)">/, "valeur échappée : pas d'attribut injecté"); assert.match(r, /google-site-verification/); assert.match(r, /fediverse:creator/);
+  ] }, ALL), r = out.head.join("\n");
+  assert.match(r, /<meta name="theme-color" content="#fff&quot; onload=&quot;alert\(1\)">/, "valeur échappée : pas d'attribut injecté"); assert.doesNotMatch(r, /google-site-verification|abc123/, "code de validation de propriété : refusé"); assert.match(out.ignored.join(" "), /google-site-verification[^;]*refusée[^;]*propriété/); assert.match(r, /fediverse:creator/);
   assert.match(r, /<link rel="me" href="https:\/\/mastodon\.example\/@moi">/); assert.match(r, /type="application\/rss\+xml" title="Flux &quot;X&quot;"/);
   assert.doesNotMatch(r, /name="robots"|name="description"|http-equiv|viewport|stylesheet|canonical|preconnect|javascript:|\/\/evil|<script>alert|tracker|src=|<style/i);
   assert.equal((r.match(/<script/g) || []).length, 1, "un seul script : le JSON-LD"); assert.match(r, /<script type="application\/ld\+json">\{[^<]*\\u003c\/script>\\u003cscript>alert\(1\)\\u003c\/script>[^<]*\}<\/script>/, "« < » échappé dans le JSON-LD : impossible de refermer le script");
