@@ -40,7 +40,13 @@ Un plugin, c'est du code. Exécuté dans le processus du blog, il pourrait lire 
 
 **Limite à connaître : le réseau.** Node 22 à 24 ne sait pas interdire l'accès réseau à un processus. Un plugin qui a la permission `read-content` ou `events` pourrait donc envoyer ces données (titres et adresses publiés) à un serveur extérieur. Il ne peut en revanche rien lire d'autre sur le serveur. L'administration l'affiche tant que votre version de Node n'a pas l'option de verrouillage. N'activez que du code que vous avez relu, et limitez les permissions au nécessaire.
 
-### Format d'un plugin
+### Sauvegarde et restauration
+
+- Sont sauvegardés (plugin **Sauvegardes**) : l'état des plugins tiers et leurs réglages (`config/plugins-external.json`), les plugins importés par archive (`data/plugins/`) et les thèmes importés (`data/themes/`, dans l'archive `extras`, chiffrée comme le reste).
+- **Ne sont pas sauvegardés** : les dossiers que vous avez déposés vous-même dans `plugins/` et `themes/`. C'est du code que vous redéployez avec le reste (dépôt, copie de fichiers). S'il revient **à l'identique**, le plugin se réactive tout seul avec ses réglages ; s'il manque, rien ne casse, le plugin n'apparaît simplement plus. Un fichier modifié le suspend, comme d'habitude.
+- La restauration ne réactive jamais un plugin dont les fichiers ont changé : l'empreinte enregistrée à l'activation est restaurée avec l'état.
+
+## Format d'un plugin
 
 ```
 plugins/mon-plugin/

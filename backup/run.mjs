@@ -54,7 +54,8 @@ export function createLocalSet(stamp = new Date().toISOString().slice(0, 10)) {
   if (!dumped.ok) { rmSync(db, { force: true }); throw new Error("La copie de la base est corrompue (" + (dumped.detail || integ) + ")."); }
   execFileSync("tar", ["czf", tar, "-C", ROOT, ...["posts", "pages", "media", "files", "config"].filter((p) => existsSync(join(ROOT, p)))]);
   execFileSync("tar", ["tzf", tar], { stdio: "ignore" });
-  const extra = ["secrets.json", "affiliate-secrets.json", "edge-secrets.json", "waf/lists.json"].filter((p) => existsSync(join(DATA, p)));
+  // plugins/ et themes/ : plugins et thèmes IMPORTÉS par l'administration (archives .zip). Ils ne sont dans aucun dépôt : sans eux, une restauration garderait leur état « actif » mais plus leur code.
+  const extra = ["secrets.json", "affiliate-secrets.json", "edge-secrets.json", "waf/lists.json", "plugins", "themes"].filter((p) => existsSync(join(DATA, p)));
   // Avec PostgreSQL / MySQL, le module de monétisation garde son propre petit fichier SQLite : copie cohérente jointe aux extras.
   let affSnap = null;
   if (dbConfig().dialect !== "sqlite" && existsSync(join(DATA, "affiliate.db"))) {
@@ -65,7 +66,7 @@ export function createLocalSet(stamp = new Date().toISOString().slice(0, 10)) {
     const stage = join(DIR, `.stage-${stamp}`); rmSync(stage, { recursive: true, force: true }); mkdirSync(stage, { mode: 0o700 });
     try {
       if (affSnap) renameSync(affSnap, join(stage, "affiliate.db"));
-      execFileSync("tar", ["czf", ext, "-C", DATA, ...extra, ...(affSnap ? ["-C", stage, "affiliate.db"] : [])]); execFileSync("tar", ["tzf", ext], { stdio: "ignore" });
+      execFileSync("tar", ["czf", ext, "--exclude=.*.tmp", "-C", DATA, ...extra, ...(affSnap ? ["-C", stage, "affiliate.db"] : [])]); execFileSync("tar", ["tzf", ext], { stdio: "ignore" });
     } finally { rmSync(stage, { recursive: true, force: true }); }
   }
   const files = [db, tar, ...(extra.length || affSnap ? [ext] : [])];
