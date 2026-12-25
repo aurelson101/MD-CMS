@@ -38,6 +38,10 @@ Un plugin, c'est du code. Exécuté dans le processus du blog, il pourrait lire 
 | **Archives contrôlées** | Seuls `.mjs`, `.json`, `.md` et `.txt` ; ni lien symbolique, ni fichier caché, ni `..` ; 100 fichiers et 1,5 Mo au plus ; un identifiant déjà pris par un plugin livré est refusé. |
 | **Administrateur seulement** | Éditeurs et modérateurs n'ont accès ni à la page d'un plugin, ni à son activation, ni à l'import. Les actions sont protégées par le jeton CSRF et journalisées (`plugin_ext_on`, `plugin_ext_off`, `plugin_ext_import`, `plugin_ext_delete`). |
 
+**Signaux et priorités.** Le modèle de permissions de Node n'interdit pas d'envoyer un signal à un autre processus du même utilisateur : un plugin aurait pu arrêter le serveur MD-CMS. L'hôte retire donc `process.kill`, `process._kill` et `os.setPriority` avant de charger le plugin, de façon non modifiable (`process.binding` est déjà refusé). Les liens symboliques dans un dossier de plugin sont refusés au listage, à l'activation et à chaque exécution (un lien ajouté après coup suspend le plugin). Les réponses sont limitées à 300 Ko, le texte d'une page à 100 000 caractères.
+
+**Commentaires.** Aucun événement ni donnée de commentaire (texte, nom, e-mail) n'est transmis à un plugin, même avec `read-content` ou `events`, et les commentaires ne s'enregistrent que sur de vrais articles publiés : une page de plugin n'en reçoit pas.
+
 **Limite à connaître : le réseau.** Node 22 à 24 ne sait pas interdire l'accès réseau à un processus. Un plugin qui a la permission `read-content` ou `events` pourrait donc envoyer ces données (titres et adresses publiés) à un serveur extérieur. Il ne peut en revanche rien lire d'autre sur le serveur. L'administration l'affiche tant que votre version de Node n'a pas l'option de verrouillage. N'activez que du code que vous avez relu, et limitez les permissions au nécessaire.
 
 ### Sauvegarde et restauration
