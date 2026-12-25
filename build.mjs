@@ -699,10 +699,17 @@ if (ALBUMS.length) {
 // Pages publiées par des plugins tiers (permission site-pages) : jamais à l'adresse d'un contenu, d'une page réservée ou d'un préfixe de langue ; la première arrivée garde l'adresse
 {
   const taken = new Set([...posts, ...pages].map((x) => x.slug)), reserved = new Set(["admin", "api", "media", "assets", "themes", "plugins", "relecture", "og", "tags", "archives", "series", "recherche", "albums", "feed", "sitemap", "robots", "llms", "commencer", "glossaire", "boutique", "materiel-recommande", "programme-affiliation-amazon", "404", "static", ...allLanguages(LC).map((l) => l.code)]);   // adresses de langues : celles du catalogue et celles ajoutées à la main (pt-br, zh-tw…), activées ou non, traduites ou non
+  // Anciennes adresses à rediriger (règles du plugin SEO & GEO, réglages, import WordPress) : choix de l'administrateur, elles passent avant la page d'un plugin
+  const redirected = new Set();
+  try {
+    const srcs = [...(SEOON ? allRules(SITE) : (SITE.redirects || [])).map((r) => r?.from), ...Object.keys(JSON.parse(readFileSync(join(ROOT, "config", "redirects.json"), "utf8")))];
+    for (const f of srcs) if (typeof f === "string") redirected.add(f.replace(/^\/+|\/+$/g, ""));
+  } catch { /* aucune migration */ }
   for (const g of PLG.pages) {
-    if (taken.has(g.slug) || reserved.has(g.slug) || /^[a-z]{2,3}$/.test(g.slug) || existsSync(join(OUT, g.slug))) {
-      console.warn(`[plugin ${g.id}] page « ${g.slug} » ignorée : adresse déjà utilisée ou réservée.`);
-      const r = PLG.report[g.id]; if (r) { r.pages = r.pages.filter((x) => x !== g.slug); (r.ignored ||= []).push(`page « ${g.slug} » : adresse déjà utilisée ou réservée`); }   // visible dans l'administration
+    const motif = redirected.has(g.slug) ? "adresse d'une redirection (ancienne adresse à rediriger)" : (taken.has(g.slug) || reserved.has(g.slug) || /^[a-z]{2,3}$/.test(g.slug) || existsSync(join(OUT, g.slug))) ? "adresse déjà utilisée ou réservée" : "";
+    if (motif) {
+      console.warn(`[plugin ${g.id}] page « ${g.slug} » ignorée : ${motif}.`);
+      const r = PLG.report[g.id]; if (r) { r.pages = r.pages.filter((x) => x !== g.slug); (r.ignored ||= []).push(`page « ${g.slug} » : ${motif}`); }   // visible dans l'administration
       continue;
     }
     taken.add(g.slug);
