@@ -74,6 +74,10 @@ export const chunks = (text) => {
   return out;
 };
 
+// Destinations de liens d'un texte Markdown (liens, images, références, HTML, URL nues), pour comparer avant et après traduction
+export const linkTargets = (md) => [...String(md).matchAll(/\]\(\s*([^)\s]+)|^ {0,3}\[[^\]^\n]+\]:\s*(\S+)|(?:href|src)\s*=\s*["']?([^"'\s>]+)|(https?:\/\/[^\s)>\]"'<]+)/gim)].map((m) => m[1] || m[2] || m[3] || m[4]).sort().join("\n");
+const sameLinks = (a, b) => { if (linkTargets(a) !== linkTargets(b)) throw new Error("La traduction a ajouté ou modifié des liens : réessayez, ou traduisez manuellement."); return b; };
+
 export async function translateArticle({ title, description, body }, { from = "fr", to = "en", ask = callModel } = {}) {
   if (!translateConfigured()) throw new Error("Traduction non configurée : choisissez un fournisseur et saisissez sa clé dans Réglages → Langues.");
   const sys = systemFor(from, to), { text, restore, count } = protect(body);
@@ -84,7 +88,7 @@ export async function translateArticle({ title, description, body }, { from = "f
   const back = [...joined.matchAll(/@@K(\d+)@@/g)].map((m) => +m[1]).sort((a, b) => a - b);
   if (back.length !== count || back.some((n, i) => n !== i)) throw new Error("La traduction a altéré du code ou des liens : réessayez, ou traduisez manuellement.");
   const one = async (s) => (s ? (await ask(sys, s, { maxTokens: 400, timeoutMs: 30_000 })).replace(/^["«]\s*|\s*["»]$/g, "").split("\n")[0] : "");
-  return { title: await one(title), description: await one(description), body: restore(joined) };
+  return { title: sameLinks(title, await one(title)), description: sameLinks(description, await one(description)), body: sameLinks(body, restore(joined)) };
 }
 
 // Traduction de l'interface publique : { "phrase française": "…" } -> mêmes clés dans la langue cible. Les clés manquantes ou altérées sont ignorées.

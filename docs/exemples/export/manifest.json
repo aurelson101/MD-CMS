@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "generator": "blog.example.com",
+  "date": "2026-12-30T09:37:45.595Z",
+  "site": "http://127.0.0.1:49940",
+  "counts": {
+    "posts": 2,
+    "pages": 0,
+    "media": 1
+  },
+  "missingMedia": [
+    "absente.png"
+  ],
+  "skippedFiles": [
+    "media/notice.pdf"
+  ],
+  "unsupportedFields": {
+    "posts/guide.md": [
+      "auteur_invite"
+    ]
+  },
+  "notIncluded": [
+    "commentaires, abonnés, comptes et mots de passe (base de données)",
+    "clés et secrets (.env)",
+    "historique des versions et statistiques",
+    "thèmes et plugins ajoutés",
+    "réglages absents du dossier config/ de l'archive"
+  ],
+  "notImported": [
+    "config/emails.json : présent dans l'archive pour consultation, jamais importé"
+  ]
+}

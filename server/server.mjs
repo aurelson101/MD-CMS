@@ -9,7 +9,7 @@ import { join, extname } from "node:path";
 import qrcode from "qrcode-generator";
 import { ROOT, DATA, getSite, getMenu, getAlbums, getPreviews, getMediaMeta, getWidgets, WIDGET_TYPES } from "../lib/config.mjs";
 import { markdown, slugify, plainText } from "../lib/markdown.mjs";
-import { expandBlocks, listItems, readItem, saveItem, deleteItem, readTranslation, saveTranslation, deleteTranslation, parse, todayParis, timeParis, isFuture, coverName, SLUG_RE, RESERVED } from "../lib/content.mjs";
+import { expandBlocks, listItems, readItem, saveItem, deleteItem, readTranslation, saveTranslation, deleteTranslation, keepTranslation, restoreTranslation, hasPreviousTranslation, parse, todayParis, timeParis, isFuture, coverName, SLUG_RE, RESERVED } from "../lib/content.mjs";
 import { fetchImage, checkUrl } from "./fetchimg.mjs";
 import { translateArticle, translateConfigured } from "./translate.mjs";
 import { versions, readVersion, snapshot, rawFile, lineDiff } from "./history.mjs";
@@ -22,6 +22,7 @@ import * as V from "./views.mjs";
 import { als, newStore, nonce } from "./ctx.mjs";
 import * as W from "./webauthn.mjs";
 import { writeZip, readZip } from "./zip.mjs";
+import { exportReport, unknownFields, NOT_INCLUDED, NOT_IMPORTED } from "./transfer.mjs";
 import { createAdmin as createAffAdmin } from "../affiliate/admin.mjs";
 import { createWafAdmin } from "../waf/admin.mjs";
 import { createEdgeAdmin } from "../edge/admin.mjs";
@@ -39,7 +40,7 @@ import { mapRequest, getSecurity, ipAllowed } from "./adminpath.mjs";
 import { createStatic } from "./static.mjs";
 import { coalesce } from "./coalesce.mjs";
 import { runAuto as translateRun, markManual as trMarkManual, forget as trForget, translateOne as trGenerate, cellStatus as trCell } from "./autotranslate.mjs";
-import { getLangConfig, langInfo } from "../lib/i18n.mjs";
+import { getLangConfig, saveLangConfig, langInfo } from "../lib/i18n.mjs";
 import { getEdge } from "../edge/config.mjs";
 import { purgeAll as cdnPurge, refreshRanges as cdnRefresh } from "../edge/cdn.mjs";
 import { writeConfig as edgeWrite } from "../edge/service.mjs";
@@ -406,7 +407,7 @@ async function handleContent(req, res, kind, slug, action) {
     if (!it) return send(res, 404, V.simplePage("Introuvable", "Cet élément n'existe pas.", ["/admin/posts", "Retour"]));
     if (action === "translate" && kind === "post") {
       const cfgL = getLangConfig(), want = new URL(req.url, "http://x").searchParams.get("lang"), lang = cfgL.enabled.includes(want) ? want : cfgL.enabled[0] || null;
-      const lc = { lang, info: lang ? langInfo(lang, cfgL) : null, def: langInfo(cfgL.default, cfgL), langs: cfgL.enabled.map((code) => ({ code, native: langInfo(code, cfgL)?.native || code, status: trCell(it, code).code })), cell: lang ? trCell(it, lang) : null };
+      const lc = { lang, info: lang ? langInfo(lang, cfgL) : null, def: langInfo(cfgL.default, cfgL), langs: cfgL.enabled.map((code) => ({ code, native: langInfo(code, cfgL)?.native || code, status: trCell(it, code).code })), cell: lang ? trCell(it, lang) : null, previous: lang ? hasPreviousTranslation(slug, lang) : false };
       return send(res, 200, V.translatePage({ ...ctx, msg: msgOf(req), err: new URL(req.url, "http://x").searchParams.get("e")?.slice(0, 200) || null }, it, lang ? readTranslation(slug, lang) : null, translateConfigured(), lc));
     }
     if (action === "export") {
@@ -467,9 +468,14 @@ async function handleContent(req, res, kind, slug, action) {
     if (!lang) return redirect(res, "/admin/langues");
     const back = (m) => redirect(res, `/admin/posts/${slug}/translate?lang=${lang}&m=${m}`);
     const fail = (e) => redirect(res, `/admin/posts/${slug}/translate?lang=${lang}&e=${encodeURIComponent(String(e.message).slice(0, 200))}`);
-    if (f.op === "delete") { deleteTranslation(slug, lang); trForget(slug, lang); await audit(s.user.id, "translation_deleted", req, `${slug} ${lang}`); await rebuild(); return back("tr-deleted"); }
+    if (f.op === "restore") {
+      try { restoreTranslation(slug, lang); trMarkManual(slug, lang, it); } catch (e) { return await fail(e); }
+      await audit(s.user.id, "translation_restored", req, `${slug} ${lang}`); await rebuild(); return back("tr-restored");
+    }
+    if (f.op === "delete") { keepTranslation(slug, lang); deleteTranslation(slug, lang); trForget(slug, lang); await audit(s.user.id, "translation_deleted", req, `${slug} ${lang}`); await rebuild(); return back("tr-deleted"); }
     if (f.op === "generate") {
       if (limited(`tr:${s.user.id}`, 20, 3600_000)) return back("tr-limit");
+      keepTranslation(slug, lang);
       try { await trGenerate(slug, lang, { publish: false, auto: false }); } catch (e) { return await fail(e); }
       await audit(s.user.id, "translation_generated", req, `${slug} ${lang}`);
       return back("tr-generated");
@@ -2010,7 +2016,7 @@ function cleanSite(sj) {
 async function handleTransfer(req, res, sub) {
   const s = await gate(req, res); if (!s) return;
   const ctx = { ...await ctxOf(s), active: "transfer" };
-  if (!sub) return send(res, 200, V.transferPage({ ...ctx, msg: msgOf(req) }, { posts: listItems("post", { drafts: true }).length, pages: listItems("page", { drafts: true }).length, media: listMedia().length }));
+  if (!sub) return send(res, 200, V.transferPage({ ...ctx, msg: msgOf(req) }, { report: exportReport(ROOT, MEDIA_DIR, IMPORT_MEDIA_RE), posts: listItems("post", { drafts: true }).length, pages: listItems("page", { drafts: true }).length, media: listMedia().length }));
   if (sub === "export") {
     const mediaBytes = (existsSync(MEDIA_DIR) ? readdirSync(MEDIA_DIR) : []).reduce((a, f) => a + (IMPORT_MEDIA_RE.test(f) ? statSync(join(MEDIA_DIR, f)).size : 0), 0);
     if (mediaBytes > 350 * 1024 * 1024) return send(res, 413, V.simplePage("Export trop volumineux", "La médiathèque dépasse 350 Mo : utilisez la sauvegarde Git ou une copie directe du dossier media.", ["/admin/transfer", "Retour"]));
@@ -2019,8 +2025,8 @@ async function handleTransfer(req, res, sub) {
     for (const f of files(join(ROOT, "posts"))) if (f.endsWith(".md")) add(`posts/${f}`, readFileSync(join(ROOT, "posts", f)));
     for (const f of files(join(ROOT, "pages"))) if (f.endsWith(".md")) add(`pages/${f}`, readFileSync(join(ROOT, "pages", f)));
     for (const f of files(MEDIA_DIR)) if (IMPORT_MEDIA_RE.test(f)) add(`media/${f}`, readFileSync(join(MEDIA_DIR, f)));
-    for (const f of ["site.json", "menu.json", "widgets.json", "albums.json", "media.json", "emails.json", "seo.json", "seo-redirects.json"]) if (existsSync(join(ROOT, "config", f))) add(`config/${f}`, readFileSync(join(ROOT, "config", f)));
-    add("manifest.json", JSON.stringify({ format: 1, generator: "blog.example.com", date: new Date().toISOString(), site: SITE_URL, counts: { posts: entries.filter((e) => e.name.startsWith("posts/")).length, pages: entries.filter((e) => e.name.startsWith("pages/")).length, media: entries.filter((e) => e.name.startsWith("media/")).length } }, null, 2));
+    for (const f of ["site.json", "menu.json", "widgets.json", "albums.json", "media.json", "emails.json", "seo.json", "seo-redirects.json", "redirects.json", "languages.json"]) if (existsSync(join(ROOT, "config", f))) add(`config/${f}`, readFileSync(join(ROOT, "config", f)));
+    add("manifest.json", JSON.stringify({ format: 1, generator: "blog.example.com", date: new Date().toISOString(), site: SITE_URL, counts: { posts: entries.filter((e) => e.name.startsWith("posts/")).length, pages: entries.filter((e) => e.name.startsWith("pages/")).length, media: entries.filter((e) => e.name.startsWith("media/")).length }, ...exportReport(ROOT, MEDIA_DIR, IMPORT_MEDIA_RE), notIncluded: NOT_INCLUDED, notImported: NOT_IMPORTED }, null, 2));
     const zip = writeZip(entries);
     await audit(s.user.id, "transfer_export", req, `${entries.length} fichiers, ${zip.length} octets`);
     res.writeHead(200, { ...head(), "content-type": "application/zip", "content-disposition": `attachment; filename="blog-export-${todayParis()}.zip"`, "content-length": zip.length, "cache-control": "no-store" });
@@ -2037,7 +2043,8 @@ async function handleTransfer(req, res, sub) {
   try { entries = readZip(await readBody(req, 64 * 1024 * 1024)); } catch (e) { return json(res, 400, { error: e.message }); }
   const rep = { posts: 0, pages: 0, media: 0, config: 0, skipped: 0, errors: [] }, err = (m) => { if (rep.errors.length < 30) rep.errors.push(m); };
   const readText = (e, max) => { if (e.size > max) throw new Error("fichier trop volumineux"); return e.read().toString("utf8").replace(/^﻿/, ""); };
-  const importedMedia = new Set();
+  const importedMedia = new Set(), translations = [];
+  const warn = (name, raw, translation) => { const extra = unknownFields(raw, translation); if (extra.length) err(`${name} : champ(s) non pris en charge, non repris : ${extra.join(", ").slice(0, 120)}`); };
   for (const e of entries) {
     const n = e.name;
     if (/[\\\0]|^\/|(^|\/)\.\.(\/|$)/.test(n)) { err(`${n.slice(0, 80)} : chemin refusé`); continue; }
@@ -2048,6 +2055,7 @@ async function handleTransfer(req, res, sub) {
         if (RESERVED.has(slug) || slug.length > 80) { err(`${n} : adresse réservée`); continue; }
         if (readItem(kind, slug) && !replace) { rep.skipped++; continue; }
         const raw = readText(e, 400_000);
+        warn(n, raw, false);
         let it; try { it = parse(raw, slug, kind); } catch { it = null; }
         if (!it) {
           if (!root) { err(`${n} : en-tête (front matter) invalide`); continue; }
@@ -2055,7 +2063,7 @@ async function handleTransfer(req, res, sub) {
           it = { title: (h ? h[1] : slug).slice(0, 200), body: h ? raw.replace(h[0], "").trim() : raw.trim(), date: todayParis(), tags: [], description: "", series: "", order: 99, comments: true, image: "", time: "", draft: true };
         }
         if (readItem(kind, slug)) snapshot(kind, slug);
-        saveItem(kind, { slug, title: it.title, date: it.date, time: it.time, description: it.description, tags: it.tags.join(", "), series: it.series, image: it.image, order: it.order, draft: root ? true : it.draft, comments: it.comments, body: it.body, pinned: it.pinned ? "1" : "", start: it.start || "", changes: it.changes || [] });
+        saveItem(kind, { slug, title: it.title, date: it.date, time: it.time, description: it.description, tags: it.tags.join(", "), series: it.series, image: it.image, order: it.order, draft: root ? true : it.draft, comments: it.comments, body: it.body, pinned: it.pinned ? "1" : "", start: it.start || "", changes: it.changes || [], seo: it.seo, focus: it.focus, checked: it.checked, autonews: it.autonews ? "1" : "" });
         rep[kind === "page" ? "pages" : "posts"]++;
       } else if ((m = n.match(/^media\/([a-z0-9][a-z0-9._-]{0,100}\.(png|jpg|webp|gif|avif))$/))) {
         const dest = join(MEDIA_DIR, m[1]);
@@ -2064,8 +2072,18 @@ async function handleTransfer(req, res, sub) {
         if (!mediaKind(data)) { err(`${n} : ce n'est pas une image valide`); continue; }
         mkdirSync(MEDIA_DIR, { recursive: true });
         writeFileSync(dest, data); importedMedia.add(m[1]); rep.media++;
-      }
+      } else if ((m = n.match(/^posts\/([a-z0-9]+(?:-[a-z0-9]+)*)\.([a-z]{2,3}(?:-[a-z]{2,4})?)\.md$/))) {
+        translations.push({ e, slug: m[1], lang: m[2] });   // après les originaux
+      } else if (!n.endsWith("/") && n !== "manifest.json" && !n.startsWith("config/")) err(`${n.slice(0, 80)} : non pris en charge, ignoré`);
     } catch (x) { err(`${n.slice(0, 80)} : ${String(x.message).slice(0, 80)}`); }
+  }
+  for (const { e, slug, lang } of translations) {
+    try {
+      if (readTranslation(slug, lang) && !replace) { rep.skipped++; continue; }
+      const raw = readText(e, 400_000); warn(e.name, raw, true);
+      const tr = parse(raw, slug, "post");
+      saveTranslation(slug, { title: tr.title, description: tr.description, body: tr.body, date: tr.date, draft: tr.draft }, lang); rep.posts++;
+    } catch (x) { err(`${e.name.slice(0, 80)} : ${String(x.message).slice(0, 80)}`); }
   }
   // Configuration : métadonnées d'images, albums, et (si demandé) réglages du site, menu, widgets
   const cfgText = (name) => { const e = entries.find((x) => x.name === `config/${name}`); if (!e) return null; try { return JSON.parse(readText(e, 500_000)); } catch { err(`config/${name} : JSON invalide`); return null; } };
@@ -2095,10 +2113,35 @@ async function handleTransfer(req, res, sub) {
       if (wj && Array.isArray(wj.widgets)) { writeJson("widgets.json", { widgets: wj.widgets.filter((w) => w && WIDGET_TYPES.includes(w.type) && typeof w.id === "string").slice(0, 40), archivesPage: wj.archivesPage === "year" ? "year" : "month" }); rep.config++; }
       const sx = cfgText("seo.json");                                       // plugin SEO & GEO : réglages et redirections, revalidés à l'import
       if (sx && typeof sx === "object" && !Array.isArray(sx)) { saveSeo(sx); rep.config++; }
+      const rd = cfgText("redirects.json");                                 // règles reprises d'un import WordPress
+      if (rd && typeof rd === "object" && !Array.isArray(rd)) {
+        const cur = readJsonFile("redirects.json");
+        for (const [from, to] of Object.entries(rd).slice(0, 5000)) { try { checkRule({ from, to }); if (replace || !cur[from]) cur[from] = to; } catch { err(`config/redirects.json : règle refusée ${from.slice(0, 60)}`); } }
+        writeJson("redirects.json", cur); rep.config++;
+      }
+      const lj = cfgText("languages.json");                                 // relu et normalisé par getLangConfig
+      if (lj && typeof lj === "object" && !Array.isArray(lj)) { saveLangConfig(lj); saveLangConfig(getLangConfig()); rep.config++; }
+      const ej = cfgText("emails.json");                                    // mêmes contrôles que l'éditeur de messages
+      if (ej && typeof ej === "object") {
+        const cur = readJsonFile("emails.json"), brand = ej.brand, templates = { ...(cur.templates || {}) };
+        if (brand && HEXCOLOR.test(String(brand.head || "")) && HEXCOLOR.test(String(brand.btn || "")) && (replace || !cur.brand)) cur.brand = { head: brand.head.toLowerCase(), btn: brand.btn.toLowerCase() };
+        for (const [key, sp] of Object.entries(T.SPEC)) {
+          const given = ej.templates?.[key];
+          if (!given || typeof given !== "object" || (templates[key] && !replace)) continue;
+          const allowed = new Set(["site", ...sp.vars]), mine = {};
+          for (const name of Object.keys(sp.fields)) { const v = cleanMailField(name, given[name]); if (v && v !== sp.fields[name]) mine[name] = v; }
+          const bad = Object.values(mine).flatMap((v) => [...v.matchAll(/\{\{(\w+)\}\}/g)].map((x) => x[1])).find((x) => !allowed.has(x));
+          if (bad) err(`config/emails.json : modèle ${key} refusé, variable inconnue ${bad.slice(0, 40)}`);
+          else if (Object.keys(mine).length) templates[key] = mine;
+        }
+        writeJson("emails.json", { ...cur, templates }); rep.config++;
+      }
       const sr = cfgText("seo-redirects.json");
       if (sr && Array.isArray(sr.list)) { const list = []; for (const r of sr.list.slice(0, 5000)) { try { list.push(checkRule(r)); } catch { /* règle invalide ignorée */ } } saveRules(list); rep.config++; }
     }
   } catch (x) { err(`configuration : ${String(x.message).slice(0, 80)}`); }
+  const manifest = entries.find((e) => e.name === "manifest.json");
+  if (manifest) { try { for (const f of (JSON.parse(readText(manifest, 500_000)).missingMedia || []).slice(0, 30)) err(`media/${String(f).slice(0, 80)} : référencé mais absent de l'archive`); } catch { err("manifest.json illisible"); } }
   await audit(s.user.id, "transfer_import", req, `${rep.posts} articles, ${rep.pages} pages, ${rep.media} images, ${rep.config} réglages, ${rep.skipped} ignorés${replace ? " (remplacement)" : ""}`);
   await rebuild();
   return json(res, 200, { ok: true, report: rep });

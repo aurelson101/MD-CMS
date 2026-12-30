@@ -20,6 +20,14 @@ Les pilotes sont **facultatifs** : sans `DATABASE_URL`, le projet garde ses troi
 
 Caractères spéciaux du mot de passe dans l'URL : encodez-les (`@` → `%40`, `/` → `%2F`, `:` → `%3A`). Pour une connexion TLS, ajoutez `?sslmode=require` à l'URL PostgreSQL ; pour MySQL, `?ssl={"rejectUnauthorized":true}` (encodé).
 
+**MySQL 8 sans TLS : connexion refusée.** Les versions récentes de `mysql2` (constaté avec la 3.27.0 et MySQL 8.4.10) refusent une connexion non chiffrée à un compte `caching_sha2_password`, le réglage par défaut de MySQL : le message cite `RSA public key`. Le refus peut n'apparaître qu'après un redémarrage de MySQL, qui vide son cache d'authentification. Ajoutez l'une de ces options à la fin de `DATABASE_URL` :
+
+| Situation | Option à ajouter (déjà encodée) | Ce qu'elle fait |
+| --- | --- | --- |
+| Certificat vérifiable (recommandé pour une base distante) | `?ssl=%7B%22rejectUnauthorized%22%3Atrue%7D` | connexion chiffrée, serveur vérifié |
+| Certificat auto-signé de MySQL | `?ssl=%7B%22rejectUnauthorized%22%3Afalse%7D` | connexion chiffrée, serveur **non vérifié** |
+| Base sur la même machine (`127.0.0.1`) | `?allowPublicKeyRetrieval=true` | pas de TLS ; à ne pas utiliser sur un réseau, le mot de passe pourrait être intercepté |
+
 ## Préparer la base
 
 Les tables sont créées automatiquement au premier démarrage ; il suffit d'une **base vide** et d'un compte dédié disposant des droits sur elle seule (pas de super-utilisateur).

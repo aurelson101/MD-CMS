@@ -109,9 +109,27 @@ Les commentaires sont modérés avant publication. Les fils sont limités à 4 n
 
 Inscription à double confirmation, avec choix des sujets (tags) ; un abonné sans choix reçoit tout. Les envois peuvent être manuels, programmés ou automatiques à la publication (`newsletter: auto`, envoyé une seule fois). Les clics et ouvertures sont comptés de façon agrégée, sans identifiant.
 
+## Traduction assistée
+
+La traduction générée par un modèle ne change que le texte. La date de l'article est reprise, et le résultat est refusé si un lien, une image ou du code a été ajouté, retiré ou modifié. Elle est enregistrée en brouillon pour relecture. « Régénérer » remplace toute la version traduite, corrections comprises. La version d'avant une régénération ou une suppression est gardée : « Restaurer la version précédente » la reprend, et un second clic annule. Une seule version est gardée, et il n'y a pas d'acceptation passage par passage.
+
 ## Export et import
 
-**Export / import** produit un ZIP du contenu : articles, pages, médias, albums, menu, widgets et réglages. Il ne contient ni base de données, ni commentaires, ni abonnés, ni secrets. L'import accepte aussi un simple ZIP de fichiers Markdown, importés comme brouillons.
+**Export / import** produit un ZIP du contenu : articles, pages, médias, albums, menu, widgets et réglages. Il ne contient ni base de données, ni commentaires, ni abonnés, ni secrets. L'import accepte aussi un simple ZIP de fichiers Markdown, importés comme brouillons. Un exemple d'archive décompressée est dans [exemples/export](exemples/export).
+
+| Contenu | Exporté | Réimporté |
+|---|---|---|
+| Articles, pages, dates et heures (heure de Paris), champs SEO | oui | oui |
+| Traductions (`slug.langue.md`) : titre, description, date, brouillon | oui | oui |
+| Images de la médiathèque (png, jpg, webp, gif, avif) | oui | oui |
+| Autres fichiers déposés à la main dans `media/` (la médiathèque n'accepte que des images) | non, signalés | non |
+| Liens dans le texte | tels quels, non vérifiés | tels quels |
+| Redirections, langues | oui | avec la case « réglages » |
+| Couleurs et modèles d'e-mails | oui | avec la case « réglages » ; une variable inconnue fait écarter le modèle |
+| Champs d'en-tête inconnus de MD-CMS | oui | non, signalés |
+| Commentaires, abonnés, comptes, secrets, historique, thèmes et plugins ajoutés | non | non |
+
+Le fichier `manifest.json` de l'archive liste les images référencées mais absentes (`missingMedia`), les fichiers écartés (`skippedFiles`) et les champs non pris en charge (`unsupportedFields`). La détection des images porte sur les références `/media/…` des articles et pages, sur les albums et sur l'image d'en-tête du site. L'export est refusé au-delà de 350 Mo de médias, l'import au-delà de 64 Mo.
 
 ## Commandes utiles
 

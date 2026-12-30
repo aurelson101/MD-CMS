@@ -19,6 +19,7 @@ export const MESSAGES = {
   "tr-generated": "Traduction générée en brouillon : relisez-la avant de la publier.",
   "tr-saved": "Traduction enregistrée et site mis à jour.",
   "tr-deleted": "Traduction supprimée.",
+  "tr-restored": "Version précédente restaurée. Recommencez pour annuler.",
   "tr-limit": "Trop de traductions demandées : réessayez dans une heure.",
   deleted: "Supprimé et site mis à jour.",
   "plugin-on": "Plugin activé.",
@@ -308,13 +309,14 @@ export const translatePage = (ctx, it, tr, configured, lc = {}) => {
 <p class="muted">Article : <strong>${esc(it.title)}</strong> (original en ${esc(lc.def?.native || "")}). La version ${name} est publiée sur <code>/${esc(lang)}/${slug}/</code> uniquement une fois la case « Publier » cochée ; elle porte son propre <em>canonical</em> et des liens <em>hreflang</em> vers l'original et les autres langues.</p>
 ${lc.cell?.stale ? `<p class="flash err" role="status">⚠ L'article original a changé depuis cette traduction.${lc.cell.manual ? " Vous l'avez relue à la main : elle ne sera pas écrasée automatiquement." : " Elle sera retraduite automatiquement si la traduction automatique est activée."}</p>` : ""}
 <form method="post" action="/admin/posts/${slug}/translate" class="card">${csrfField(ctx.csrf)}<input type="hidden" name="op" value="generate">${hidden}
-${configured ? `<p>${tr ? `Régénérer écrase la version ${name} actuelle (y compris vos corrections).` : "Aucune traduction pour le moment."} La traduction est générée par le modèle choisi dans Langues ; le code, les liens et les images restent inchangés.</p><button class="btn"${tr ? ` data-confirm="Écraser la version ${name} actuelle ?"` : ""}>${tr ? "Régénérer" : "Générer"} la traduction</button>` : `<p class="muted">La traduction automatique n'est pas configurée : <a href="/admin/langues">choisissez un fournisseur et saisissez sa clé</a>, ou rédigez la traduction ci-dessous.</p>`}</form>
+${configured ? `<p>${tr ? `Régénérer écrase la version ${name} actuelle (y compris vos corrections). La version actuelle est gardée et pourra être restaurée.` : "Aucune traduction pour le moment."} La traduction est générée par le modèle choisi dans Langues ; le code, les liens et les images restent inchangés.</p><button class="btn"${tr ? ` data-confirm="Écraser la version ${name} actuelle ?"` : ""}>${tr ? "Régénérer" : "Générer"} la traduction</button>` : `<p class="muted">La traduction automatique n'est pas configurée : <a href="/admin/langues">choisissez un fournisseur et saisissez sa clé</a>, ou rédigez la traduction ci-dessous.</p>`}</form>
 <form method="post" action="/admin/posts/${slug}/translate" class="card">${csrfField(ctx.csrf)}<input type="hidden" name="op" value="save">${hidden}
 ${field(`Titre (${name})`, `<input name="title" maxlength="200" required value="${esc(tr?.title || "")}">`)}
 ${field(`Description (${name})`, `<input name="description" maxlength="300" value="${esc(tr?.description || "")}">`)}
 ${field(`Contenu (Markdown, ${name})`, `<textarea name="body" rows="28" class="mono" spellcheck="true"${lc.info?.dir === "rtl" ? ' dir="rtl"' : ""}>${esc(tr?.body || "")}</textarea>`)}
 <label class="chk"><input type="checkbox" name="publish" value="1"${tr && !tr.draft ? " checked" : ""}> Publier la version ${name}</label>
 <div class="row"><button class="btn">Enregistrer</button></div></form>
+${lc.previous ? `<form method="post" action="/admin/posts/${slug}/translate" data-confirm="Revenir à la version ${name} précédente ?">${csrfField(ctx.csrf)}<input type="hidden" name="op" value="restore">${hidden}<button class="btn ghost">Restaurer la version précédente</button></form>` : ""}
 ${tr ? `<form method="post" action="/admin/posts/${slug}/translate" data-confirm="Supprimer la version ${name} ?">${csrfField(ctx.csrf)}<input type="hidden" name="op" value="delete">${hidden}<button class="btn bad">Supprimer la traduction</button></form>` : ""}`, { ...ctx, active: "posts" });
 };
 
@@ -640,7 +642,8 @@ export const userInvitePage = (ctx, email, url, mailed, label) => layout("Invita
 export const transferPage = (ctx, c) => layout("Export / import", `
 <h1>Export et import du blog</h1>
 <div class="card stack"><h2>Exporter</h2>
-<p class="muted">Archive ZIP contenant les ${c.posts} article(s), ${c.pages} page(s), ${c.media} fichier(s) de la médiathèque (avec leurs descriptions), les albums, le menu, les widgets et les réglages du site. Ne contient ni commentaires, ni abonnés, ni mots de passe, ni clés (utilisez les exports CSV de ces pages, et la sauvegarde Git pour tout le reste).</p>
+<p class="muted">Archive ZIP contenant les ${c.posts} article(s), ${c.pages} page(s), ${c.media} fichier(s) de la médiathèque (avec leurs descriptions), les albums, le menu, les widgets, les traductions, les redirections et les réglages du site. Le fichier <code>manifest.json</code> de l'archive liste ce qui manque. Ne contient ni commentaires, ni abonnés, ni mots de passe, ni clés (utilisez les exports CSV de ces pages, et la sauvegarde Git pour tout le reste).</p>
+${[["Images référencées mais absentes", c.report.missingMedia], ["Fichiers qui ne seront pas exportés", c.report.skippedFiles], ["Champs d'en-tête perdus à l'import", Object.entries(c.report.unsupportedFields).map(([f, k]) => `${f} : ${k.join(", ")}`)]].filter(([, l]) => l.length).map(([t, l]) => `<p class="flash err">⚠ ${t} (${l.length}) : ${esc(l.slice(0, 10).join(" ; "))}${l.length > 10 ? "…" : ""}</p>`).join("")}
 <p><a class="btn" href="/admin/transfer/export">Télécharger l'export (.zip)</a></p></div>
 <form class="card" id="imp-form"><h2>Importer</h2>
 <p class="muted">Envoyez un export de ce blog, ou simplement un ZIP de fichiers Markdown (.md à la racine : importés en brouillon). 64 Mo au maximum, 3000 fichiers. Les images sont contrôlées, les chemins dangereux refusés.</p>
